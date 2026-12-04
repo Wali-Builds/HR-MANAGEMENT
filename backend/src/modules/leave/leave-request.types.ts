@@ -188,6 +188,15 @@ export interface LeaveRequestDatabaseRow {
     | number
     | bigint;
 
+  balance_restored_units:
+    | string
+    | number;
+
+  not_taken_day_count:
+    | string
+    | number
+    | bigint;
+
   chargeable_units:
     | string
     | number;
@@ -264,6 +273,8 @@ export interface LeaveRequestResponse {
 
   requestedUnits: number;
   chargeableUnits: number;
+  balanceRestoredUnits: number;
+  notTakenDayCount: number;
 
   reason: string;
 
@@ -457,6 +468,19 @@ export interface LeaveRequestDayDatabaseRow {
     | number
     | boolean;
 
+  not_taken_at:
+    | Date
+    | string
+    | null;
+
+  not_taken_attendance_id:
+    | LeaveRequestDatabaseId
+    | null;
+
+  balance_restored_units:
+    | string
+    | number;
+
   created_at:
     | Date
     | string;
@@ -486,6 +510,11 @@ export interface LeaveRequestDayResponse {
   holidayType: string | null;
 
   isChargeable: boolean;
+
+  wasNotTaken: boolean;
+  notTakenAt: string | null;
+  attendanceId: string | null;
+  balanceRestoredUnits: number;
 
   createdAt: string;
   updatedAt: string;

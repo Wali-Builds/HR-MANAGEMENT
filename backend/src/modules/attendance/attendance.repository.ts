@@ -296,6 +296,8 @@ interface LockedAttendanceBreakRow {
 }
 
 interface AttendanceCalculationContextRow {
+  attendance_time_zone: string | null;
+
   attendance_id:
     | string
     | number
@@ -648,6 +650,50 @@ function databaseBooleanValue(
     value === true ||
     Number(value) === 1
   );
+}
+
+function databaseDateTimeWallClockMs(value: Date | string | null): number | null {
+  if (value === null) return null;
+  const text = value instanceof Date ? value.toISOString() : value;
+  const match = text.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/);
+  if (match) {
+    return Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), Number(match[4]), Number(match[5]), Number(match[6]));
+  }
+  const parsed = new Date(text);
+  return Number.isNaN(parsed.getTime()) ? null : Date.UTC(
+    parsed.getUTCFullYear(), parsed.getUTCMonth(), parsed.getUTCDate(),
+    parsed.getUTCHours(), parsed.getUTCMinutes(), parsed.getUTCSeconds(),
+  );
+}
+
+function instantWallClockMs(value: Date | string | null, timeZone: string): number | null {
+  if (value === null) return null;
+  const text = value instanceof Date ? value.toISOString() : value;
+  const parsed = new Date(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(text) ? `${text.replace(" ", "T")}Z` : text);
+  if (Number.isNaN(parsed.getTime())) return null;
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(parsed);
+  const values = Object.fromEntries(parts.filter((part) => part.type !== "literal").map((part) => [part.type, part.value]));
+  return Date.UTC(Number(values.year), Number(values.month) - 1, Number(values.day), Number(values.hour), Number(values.minute), Number(values.second));
+}
+
+export function attendanceWallClockDifferenceMinutes(
+  from: Date | string | null,
+  to: Date | string | null,
+  timeZone: string
+): number {
+  const fromMs = databaseDateTimeWallClockMs(from);
+  const toMs = instantWallClockMs(to, timeZone);
+  if (fromMs === null || toMs === null) return 0;
+  return Math.floor((toMs - fromMs) / 60_000);
 }
 
 function nullableNumberValue(
@@ -1231,6 +1277,29 @@ SELECT
   ) ?? null;
 }
 
+export async function findAttendanceEmployeeTimeZone(
+  companyId: string,
+  employeeId: string
+): Promise<string> {
+  const rows = await databasePool.query(
+    `SELECT COALESCE(b.timezone, c.timezone, 'Asia/Karachi') AS time_zone
+       FROM employees e
+       INNER JOIN companies c ON c.company_id = e.company_id
+       LEFT JOIN employee_assignments ea ON ea.assignment_id = (
+         SELECT ea2.assignment_id FROM employee_assignments ea2
+          WHERE ea2.employee_id = e.employee_id AND ea2.is_current = 1
+          ORDER BY ea2.effective_from DESC, ea2.assignment_id DESC LIMIT 1
+       )
+       LEFT JOIN branches b ON b.branch_id = ea.branch_id
+      WHERE e.employee_id = ? AND e.company_id = ? AND e.deleted_at IS NULL
+      LIMIT 1`,
+    [employeeId, companyId],
+  );
+  const row = rows[0] as { time_zone?: string } | undefined;
+  if (!row?.time_zone) throw new Error("ATTENDANCE_EMPLOYEE_TIME_ZONE_NOT_FOUND");
+  return row.time_zone;
+}
+
 /*
  * =========================================================
  * Branch ownership
@@ -1773,6 +1842,7 @@ async function recalculateAttendanceRecord(
       `
         SELECT
             ar.attendance_id,
+            COALESCE(b.timezone, c.timezone, 'Asia/Karachi') AS attendance_time_zone,
             ar.status_code,
             ar.scheduled_start_at,
             ar.scheduled_end_at,
@@ -1882,6 +1952,19 @@ async function recalculateAttendanceRecord(
             END AS scheduled_duration_minutes
 
         FROM attendance_records ar
+        LEFT JOIN companies c
+            ON c.company_id = ar.company_id
+        LEFT JOIN employee_assignments ea
+            ON ea.assignment_id = (
+              SELECT ea2.assignment_id
+              FROM employee_assignments ea2
+              WHERE ea2.employee_id = ar.employee_id
+                AND ea2.is_current = 1
+              ORDER BY ea2.effective_from DESC, ea2.assignment_id DESC
+              LIMIT 1
+            )
+        LEFT JOIN branches b
+            ON b.branch_id = ea.branch_id
         LEFT JOIN attendance_policies ap
             ON ap.policy_id =
                ar.policy_id
@@ -2046,19 +2129,10 @@ async function recalculateAttendanceRecord(
           ? scheduledDurationMinutes
           : policyFullDayMinutes;
 
-  const lateGraceMinutes =
-    Math.max(
-      Number(
-        context
-          .policy_late_grace_minutes ??
-        0
-      ),
-      Number(
-        context
-          .shift_late_grace_minutes ??
-        0
-      )
-    );
+  const lateGraceMinutes = Math.max(
+    0,
+    Number(context.shift_late_grace_minutes ?? 0)
+  );
 
   const earlyGraceMinutes =
     Math.max(
@@ -2074,22 +2148,23 @@ async function recalculateAttendanceRecord(
       )
     );
 
-  const lateMinutes =
-    Math.max(
-      0,
-      Number(
-        context
-          .calculated_late_minutes
-      ) - lateGraceMinutes
-    );
+  const attendanceTimeZone = context.attendance_time_zone || "Asia/Karachi";
+  const rawLateMinutes = attendanceWallClockDifferenceMinutes(
+    context.scheduled_start_at,
+    context.check_in_at,
+    attendanceTimeZone
+  );
+  const rawEarlyDepartureMinutes = attendanceWallClockDifferenceMinutes(
+    context.scheduled_end_at,
+    context.check_out_at,
+    attendanceTimeZone
+  ) * -1;
+  const lateMinutes = Math.max(0, rawLateMinutes - lateGraceMinutes);
 
   const earlyDepartureMinutes =
     Math.max(
       0,
-      Number(
-        context
-          .calculated_early_departure_minutes
-      ) - earlyGraceMinutes
+      rawEarlyDepartureMinutes - earlyGraceMinutes
     );
 
   let overtimeMinutes = 0;
@@ -2583,6 +2658,77 @@ export async function listAttendanceRecordRecords(
     totalRecords
   };
 }
+
+export async function listApprovedLeaveEmployeeIdsForDate(
+  companyId: string,
+  date: string,
+  filters: {
+    branchId?: string;
+    departmentId?: string;
+    branchIds?: string[];
+    departmentIds?: string[];
+  } = {}
+): Promise<string[]> {
+  const conditions = [
+    "lr.company_id = ?",
+    "lr.request_status = 'APPROVED'",
+    "lrd.leave_date = ?",
+    "lrd.requested_units > 0",
+    "e.is_active = 1",
+    "e.deleted_at IS NULL"
+  ];
+  const parameters: unknown[] = [companyId, date];
+
+  if (filters.branchId) {
+    conditions.push("ea.branch_id = ?");
+    parameters.push(filters.branchId);
+  }
+  if (filters.departmentId) {
+    conditions.push("ea.department_id = ?");
+    parameters.push(filters.departmentId);
+  }
+  if (filters.branchIds !== undefined) {
+    if (filters.branchIds.length === 0) {
+      conditions.push("1 = 0");
+    } else {
+      conditions.push(`ea.branch_id IN (${filters.branchIds.map(() => "?").join(", ")})`);
+      parameters.push(...filters.branchIds);
+    }
+  }
+  if (filters.departmentIds !== undefined) {
+    if (filters.departmentIds.length === 0) {
+      conditions.push("1 = 0");
+    } else {
+      conditions.push(`ea.department_id IN (${filters.departmentIds.map(() => "?").join(", ")})`);
+      parameters.push(...filters.departmentIds);
+    }
+  }
+
+  const rows = await databasePool.query(
+    `
+      SELECT DISTINCT lr.employee_id
+      FROM leave_request_days lrd
+      INNER JOIN leave_requests lr
+          ON lr.leave_request_id = lrd.leave_request_id
+      INNER JOIN employees e
+          ON e.employee_id = lr.employee_id
+      LEFT JOIN employee_assignments ea
+          ON ea.assignment_id = (
+              SELECT ea2.assignment_id
+              FROM employee_assignments ea2
+              WHERE ea2.employee_id = e.employee_id
+                AND ea2.is_current = 1
+              ORDER BY ea2.effective_from DESC, ea2.assignment_id DESC
+              LIMIT 1
+          )
+      WHERE ${conditions.join(" AND ")}
+    `,
+    parameters
+  ) as Array<{ employee_id: string | number | bigint }>;
+
+  return rows.map((row) => String(row.employee_id));
+}
+
 export async function createAttendanceRecordRecord(
   input: CreateAttendanceRecordRecord,
   actor: AttendanceActor,
@@ -3145,6 +3291,142 @@ export async function updateAttendanceRecordRecord(
     connection.release();
   }
 }
+// Keep an approved request as the audit record, but return the charged units
+// when an employee actually attends on one of its leave dates.
+async function restoreApprovedLeaveForAttendance(
+  connection: PoolConnection,
+  input: {
+    companyId: string;
+    employeeId: string;
+    attendanceDate: string;
+    attendanceId: string;
+  }
+): Promise<void> {
+  const leaveDays = await connection.query(
+    `
+      SELECT
+          lrd.leave_request_day_id,
+          lrd.leave_request_id,
+          lrd.requested_units,
+          lrd.is_chargeable,
+          lrd.not_taken_at,
+          lr.leave_type_id,
+          lr.leave_period_id
+      FROM leave_request_days lrd
+      INNER JOIN leave_requests lr
+          ON lr.leave_request_id = lrd.leave_request_id
+      WHERE lr.company_id = ?
+        AND lr.employee_id = ?
+        AND lr.request_status = 'APPROVED'
+        AND lrd.leave_date = ?
+        AND lrd.not_taken_at IS NULL
+      ORDER BY lrd.leave_request_day_id
+      FOR UPDATE
+    `,
+    [input.companyId, input.employeeId, input.attendanceDate]
+  ) as Array<{
+    leave_request_day_id: string | number | bigint;
+    leave_request_id: string | number | bigint;
+    requested_units: string | number;
+    is_chargeable: number | boolean;
+    not_taken_at: Date | string | null;
+    leave_type_id: string | number | bigint;
+    leave_period_id: string | number | bigint | null;
+  }>;
+
+  for (const day of leaveDays) {
+    const units = Number(day.requested_units);
+    const chargeable = databaseBooleanValue(day.is_chargeable);
+    let restoredUnits = 0;
+
+    if (chargeable && units > 0 && day.leave_period_id !== null) {
+      const balanceRows = await connection.query(
+        `
+          SELECT leave_balance_id, used_units, available_balance
+          FROM employee_leave_balances
+          WHERE company_id = ?
+            AND employee_id = ?
+            AND leave_type_id = ?
+            AND leave_period_id = ?
+          LIMIT 1
+          FOR UPDATE
+        `,
+        [input.companyId, input.employeeId, day.leave_type_id, day.leave_period_id]
+      ) as Array<{
+        leave_balance_id: string | number | bigint;
+        used_units: string | number;
+        available_balance: string | number;
+      }>;
+      const balance = balanceRows[0];
+
+      if (balance) {
+        restoredUnits = Math.min(units, Number(balance.used_units));
+        const balanceBefore = Number(balance.available_balance);
+        const balanceAfter = Math.round((balanceBefore + restoredUnits) * 100) / 100;
+
+        if (restoredUnits > 0) await connection.query(
+          `
+            UPDATE employee_leave_balances
+            SET used_units = GREATEST(0, used_units - ?),
+                available_balance = ?,
+                last_calculated_at = CURRENT_TIMESTAMP
+            WHERE leave_balance_id = ?
+              AND company_id = ?
+          `,
+          [restoredUnits, balanceAfter, balance.leave_balance_id, input.companyId]
+        );
+
+        if (restoredUnits > 0) await connection.query(
+          `
+            INSERT INTO leave_balance_transactions (
+                leave_balance_id,
+                company_id,
+                employee_id,
+                leave_type_id,
+                leave_period_id,
+                transaction_date,
+                transaction_type,
+                units_changed,
+                balance_before,
+                balance_after,
+                reference_type,
+                reference_id,
+                remarks,
+                created_by_user_id
+            )
+            VALUES (?, ?, ?, ?, ?, ?, 'LEAVE_RESTORED', ?, ?, ?, 'LEAVE_REQUEST', ?,
+                    'Restored because employee checked in on an approved leave day', NULL)
+          `,
+          [
+            balance.leave_balance_id,
+            input.companyId,
+            input.employeeId,
+            day.leave_type_id,
+            day.leave_period_id,
+            input.attendanceDate,
+            restoredUnits,
+            balanceBefore,
+            balanceAfter,
+            day.leave_request_id
+          ]
+        );
+      }
+    }
+
+    await connection.query(
+      `
+        UPDATE leave_request_days
+        SET not_taken_at = CURRENT_TIMESTAMP,
+            not_taken_attendance_id = ?,
+            balance_restored_units = ?
+        WHERE leave_request_day_id = ?
+          AND not_taken_at IS NULL
+      `,
+      [input.attendanceId, restoredUnits, day.leave_request_day_id]
+    );
+  }
+}
+
 export async function checkInAttendanceRecord(
   companyId: string,
   attendanceId: string,
@@ -3276,6 +3558,13 @@ export async function checkInAttendanceRecord(
         companyId
       ]
     );
+
+    await restoreApprovedLeaveForAttendance(connection, {
+      companyId,
+      employeeId: String(existing.employee_id),
+      attendanceDate: databaseDateOnly(existing.attendance_date) ?? "",
+      attendanceId
+    });
 
     await recalculateAttendanceRecord(
       connection,
@@ -5098,6 +5387,13 @@ export async function processBiometricPunchRecord(
           attendanceId
         ]
       );
+
+      await restoreApprovedLeaveForAttendance(connection, {
+        companyId: input.companyId,
+        employeeId: input.employeeId,
+        attendanceDate: input.attendanceDate,
+        attendanceId
+      });
     } else {
       if (
         attendance.check_in_at === null

@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { checkInAttendanceRequest, checkOutAttendanceRequest, createAttendanceDeviceRequest, createAttendanceShiftRequest, getAttendanceDailySummaryRequest, listAttendanceDevicesRequest, listAttendanceRecordsRequest, listAttendanceShiftDefinitionsRequest, listAttendanceShiftsRequest, listAttendanceStatusesRequest, listEmployeeAttendanceRequest, updateAttendanceDeviceRequest, updateAttendanceShiftRequest } from "../api/attendance.api";
+import { assignEmployeeAttendanceWorkModeRequest, checkInAttendanceRequest, checkInSelfAttendanceRequest, checkOutAttendanceRequest, createAttendanceDeviceRequest, createAttendanceFieldSiteRequest, createAttendanceShiftRequest, deactivateEmployeeAttendanceWorkModeRequest, getSelfAttendanceWorkModeRequest, getAttendanceDailySummaryRequest, listAttendanceDevicesRequest, listAttendanceFieldSitesRequest, listAttendanceRecordsRequest, listAttendanceShiftDefinitionsRequest, listAttendanceShiftsRequest, listAttendanceStatusesRequest, listEmployeeAttendanceRequest, updateAttendanceDeviceRequest, updateAttendanceFieldSiteRequest, updateAttendanceShiftRequest, updateEmployeeAttendanceWorkModeRequest } from "../api/attendance.api";
+import type { AttendanceFieldSiteInput, AttendanceWorkModeInput, FieldPunchLocation } from "../api/attendance.api";
 import type { AttendanceDeviceInput, AttendanceListParams, AttendanceShiftInput } from "../types/attendance.types";
+import type { EmployeeListParams } from "../../employees/types/employee.types";
 
 export const attendanceQueryKeys = {
   all: ["attendance"] as const,
@@ -16,13 +18,18 @@ export function useAttendanceRecords(params: AttendanceListParams, employeeId?: 
   });
 }
 
-export function useAttendanceDailySummary(params: AttendanceListParams, employeeId?: string, enabled = true) {
+export function useAttendanceDailySummary(
+  params: AttendanceListParams,
+  employeeId?: string,
+  enabled = true,
+  employeeRosterParams?: Omit<EmployeeListParams, "page" | "limit" | "sortBy" | "sortOrder">,
+) {
   const filters = Object.fromEntries(
     Object.entries(params).filter(([key]) => key !== "page" && key !== "pageSize"),
   ) as Omit<AttendanceListParams, "page" | "pageSize">;
   return useQuery({
-    queryKey: [...attendanceQueryKeys.all, "daily-summary", employeeId ?? "company", filters],
-    queryFn: () => getAttendanceDailySummaryRequest(filters, employeeId),
+    queryKey: [...attendanceQueryKeys.all, "daily-summary", employeeId ?? "company", filters, employeeRosterParams],
+    queryFn: () => getAttendanceDailySummaryRequest(filters, employeeId, employeeRosterParams),
     enabled,
   });
 }
@@ -90,6 +97,63 @@ export function useUpdateAttendanceDevice() {
   });
 }
 
+export function useAttendanceFieldSites(enabled = true) {
+  return useQuery({ queryKey: [...attendanceQueryKeys.all, "field-sites"], queryFn: listAttendanceFieldSitesRequest, enabled });
+}
+
+function useInvalidateFieldAttendance() {
+  const client = useQueryClient();
+  return () => {
+    void client.invalidateQueries({ queryKey: [...attendanceQueryKeys.all, "field-sites"] });
+    void client.invalidateQueries({ queryKey: [...attendanceQueryKeys.all, "work-modes"] });
+  };
+}
+
+export function useCreateAttendanceFieldSite() {
+  const invalidate = useInvalidateFieldAttendance();
+  return useMutation({ mutationFn: createAttendanceFieldSiteRequest, onSuccess: invalidate });
+}
+
+export function useUpdateAttendanceFieldSite() {
+  const invalidate = useInvalidateFieldAttendance();
+  return useMutation({
+    mutationFn: ({ fieldSiteId, input }: { fieldSiteId: string; input: Partial<AttendanceFieldSiteInput> }) => updateAttendanceFieldSiteRequest(fieldSiteId, input),
+    onSuccess: invalidate,
+  });
+}
+
+export function useAssignAttendanceWorkMode() {
+  const invalidate = useInvalidateFieldAttendance();
+  return useMutation({
+    mutationFn: ({ employeeId, input }: { employeeId: string; input: AttendanceWorkModeInput }) => assignEmployeeAttendanceWorkModeRequest(employeeId, input),
+    onSuccess: invalidate,
+  });
+}
+
+export function useUpdateAttendanceWorkMode() {
+  const invalidate = useInvalidateFieldAttendance();
+  return useMutation({
+    mutationFn: ({ employeeId, assignmentId, input }: { employeeId: string; assignmentId: string; input: AttendanceWorkModeInput }) => updateEmployeeAttendanceWorkModeRequest(employeeId, assignmentId, input),
+    onSuccess: invalidate,
+  });
+}
+
+export function useDeactivateAttendanceWorkMode() {
+  const invalidate = useInvalidateFieldAttendance();
+  return useMutation({
+    mutationFn: ({ employeeId, assignmentId }: { employeeId: string; assignmentId: string }) => deactivateEmployeeAttendanceWorkModeRequest(employeeId, assignmentId),
+    onSuccess: invalidate,
+  });
+}
+
+export function useSelfAttendanceWorkMode(enabled = true) {
+  return useQuery({
+    queryKey: [...attendanceQueryKeys.all, "self-work-mode"],
+    queryFn: getSelfAttendanceWorkModeRequest,
+    enabled,
+  });
+}
+
 function useInvalidateAttendance() {
   const client = useQueryClient();
   return () => client.invalidateQueries({ queryKey: attendanceQueryKeys.all });
@@ -97,10 +161,15 @@ function useInvalidateAttendance() {
 
 export function useCheckInAttendance() {
   const invalidate = useInvalidateAttendance();
-  return useMutation({ mutationFn: checkInAttendanceRequest, onSuccess: invalidate });
+  return useMutation({ mutationFn: ({ attendanceId, input }: { attendanceId: string; input?: Partial<FieldPunchLocation> }) => checkInAttendanceRequest(attendanceId, input), onSuccess: invalidate });
+}
+
+export function useSelfCheckInAttendance() {
+  const invalidate = useInvalidateAttendance();
+  return useMutation({ mutationFn: checkInSelfAttendanceRequest, onSuccess: invalidate });
 }
 
 export function useCheckOutAttendance() {
   const invalidate = useInvalidateAttendance();
-  return useMutation({ mutationFn: checkOutAttendanceRequest, onSuccess: invalidate });
+  return useMutation({ mutationFn: ({ attendanceId, input }: { attendanceId: string; input?: Partial<FieldPunchLocation> }) => checkOutAttendanceRequest(attendanceId, input), onSuccess: invalidate });
 }

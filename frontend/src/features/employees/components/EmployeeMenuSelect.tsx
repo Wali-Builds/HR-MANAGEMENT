@@ -16,6 +16,7 @@ interface Props {
   options: EmployeeSelectOption[];
   placeholder: string;
   onChange: (value: string) => void;
+  onSearchChange?: (value: string) => void;
   disabled?: boolean;
   searchable?: boolean;
   searchInField?: boolean;
@@ -27,7 +28,7 @@ interface Props {
   customValueMaxLength?: number;
 }
 
-export function EmployeeMenuSelect({ value, options, placeholder, onChange, disabled, searchable, searchInField, searchPlaceholder = "Search options", ariaLabel, className, allowClear = true, allowCustomValue = false, customValueMaxLength }: Props) {
+export function EmployeeMenuSelect({ value, options, placeholder, onChange, onSearchChange, disabled, searchable, searchInField, searchPlaceholder = "Search options", ariaLabel, className, allowClear = true, allowCustomValue = false, customValueMaxLength }: Props) {
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(-1);
@@ -167,7 +168,7 @@ export function EmployeeMenuSelect({ value, options, placeholder, onChange, disa
             value={isOpen ? query : selected?.label ?? ""}
             placeholder={placeholder}
             disabled={disabled}
-            onFocus={() => { setQuery(""); setActiveIndex(visibleOptions.findIndex((option) => option.value === value)); setIsOpen(true); }}
+            onFocus={() => { setQuery(""); onSearchChange?.(""); setActiveIndex(visibleOptions.findIndex((option) => option.value === value)); setIsOpen(true); }}
             onChange={(event) => {
               const nextQuery = event.target.value;
               const normalizedQuery = nextQuery.trim().toLocaleLowerCase();
@@ -175,6 +176,7 @@ export function EmployeeMenuSelect({ value, options, placeholder, onChange, disa
                 .filter((option) => !normalizedQuery || (option.value && option.label.toLocaleLowerCase().includes(normalizedQuery)));
               const selectedIndex = nextOptions.findIndex((option) => option.value === value);
               setQuery(nextQuery);
+              onSearchChange?.(nextQuery);
               setActiveIndex(selectedIndex >= 0 ? selectedIndex : nextOptions.length ? 0 : -1);
               setIsOpen(true);
             }}

@@ -1089,6 +1089,22 @@ const leaveRequestSelect = `
         0
       ) AS chargeable_units,
 
+      COALESCE(
+        (
+          SELECT SUM(lrd_restored.balance_restored_units)
+          FROM leave_request_days lrd_restored
+          WHERE lrd_restored.leave_request_id = lr.leave_request_id
+        ),
+        0
+      ) AS balance_restored_units,
+
+      (
+        SELECT COUNT(*)
+        FROM leave_request_days lrd_not_taken
+        WHERE lrd_not_taken.leave_request_id = lr.leave_request_id
+          AND lrd_not_taken.not_taken_at IS NOT NULL
+      ) AS not_taken_day_count,
+
       (
         SELECT COUNT(*)
         FROM leave_request_attachments lra_count
@@ -1176,6 +1192,9 @@ const leaveRequestDaySelect = `
       h.holiday_name,
       h.holiday_type,
       lrd.is_chargeable,
+      lrd.not_taken_at,
+      lrd.not_taken_attendance_id,
+      lrd.balance_restored_units,
       lrd.created_at,
       lrd.updated_at
 

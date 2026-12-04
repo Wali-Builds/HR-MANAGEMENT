@@ -66,6 +66,7 @@ import {
   attendanceRouter,
   employeeAttendanceRouter
 } from "./modules/attendance/attendance.routes.js";
+import { attendanceFieldRouter } from "./modules/attendance/attendance-field.routes.js";
 import { attendanceDevicePushRouter } from "./modules/attendance/attendance-device-push.routes.js";
 import {
   attendanceAdjustmentRouter,
@@ -259,6 +260,10 @@ app.use(
 app.use(
   "/api/v1/attendance",
   attendanceRouter
+);
+app.use(
+  "/api/v1/attendance",
+  attendanceFieldRouter
 );
 
 app.use(

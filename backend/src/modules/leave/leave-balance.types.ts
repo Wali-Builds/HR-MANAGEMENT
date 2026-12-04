@@ -349,6 +349,7 @@ export type LeaveBalanceTransactionType =
   | "LEAVE_RESERVED"
   | "LEAVE_RELEASED"
   | "LEAVE_USED"
+  | "LEAVE_RESTORED"
   | "ENCASHMENT"
   | "EXPIRY";
 

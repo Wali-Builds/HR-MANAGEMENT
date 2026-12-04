@@ -11,6 +11,8 @@ export interface CompanyLeaveRequest {
   endDate: string;
   requestedUnits: number;
   chargeableUnits: number;
+  balanceRestoredUnits: number;
+  notTakenDayCount: number;
   reason: string;
   requestStatus: string;
   submittedAt: string | null;

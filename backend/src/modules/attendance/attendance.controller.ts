@@ -21,6 +21,7 @@ import type {
   AttendanceCheckOutInput,
   AttendanceDeviceListQuery,
   AttendanceLookupQuery,
+  ApprovedLeaveEmployeesQuery,
   AttendancePolicyAssignmentListQuery,
   AttendanceRecordListQuery,
   BiometricLogListQuery,
@@ -40,6 +41,7 @@ import type {
 import {
   assignEmployeeAttendancePolicy,
   checkInAttendance,
+  checkInSelfAttendance,
   checkOutAttendance,
   createAttendanceDevice,
   createAttendanceRecord,
@@ -53,6 +55,7 @@ import {
   listAttendanceBreaks,
   listAttendanceDevices,
   listAttendanceRecords,
+  listApprovedLeaveEmployeesForDate,
   listBiometricLogs,
   listEmployeeAttendance,
   listEmployeeAttendancePolicies,
@@ -439,6 +442,23 @@ export async function listAttendanceRecordsController(
   });
 }
 
+export async function listApprovedLeaveEmployeesController(
+  _request: Request,
+  response: Response
+): Promise<void> {
+  const validated = response.locals.validated as {
+    query: ApprovedLeaveEmployeesQuery;
+  };
+  const result = await listApprovedLeaveEmployeesForDate(
+    validated.query,
+    getAuthContext(response)
+  );
+  sendSuccess(response, {
+    message: "Approved leave employees retrieved successfully",
+    data: result
+  });
+}
+
 export async function listEmployeeAttendanceController(
   _request: Request,
   response: Response
@@ -598,6 +618,22 @@ export async function checkInAttendanceController(
     data: {
       attendanceRecord
     }
+  });
+}
+
+export async function checkInSelfAttendanceController(
+  request: Request,
+  response: Response
+): Promise<void> {
+  const validated = response.locals.validated as { body: AttendanceCheckInInput };
+  const attendanceRecord = await checkInSelfAttendance(
+    validated.body,
+    getAuthContext(response),
+    getRequestMetadata(request),
+  );
+  sendSuccess(response, {
+    message: "Attendance check-in completed successfully",
+    data: { attendanceRecord },
   });
 }
 

@@ -1,6 +1,66 @@
 import { apiClient } from "../../../api/api-client";
 import type { ApiSuccessResponse } from "../../../types/api.types";
+import { listEmployeesRequest } from "../../employees/api/employee.api";
+import type { EmployeeListParams } from "../../employees/types/employee.types";
 import type { AttendanceDailySummary, AttendanceDevice, AttendanceDeviceInput, AttendanceListParams, AttendanceRecord, AttendanceRecordListResult, AttendanceShift, AttendanceShiftInput, AttendanceShiftOption, AttendanceStatus } from "../types/attendance.types";
+
+export interface AttendanceFieldSite {
+  fieldSiteId: string;
+  branchId: string | null;
+  siteCode: string;
+  siteName: string;
+  latitude: number;
+  longitude: number;
+  geofenceRadiusMeters: number;
+  isActive: boolean;
+}
+
+export interface AttendanceFieldSiteInput {
+  branchId: string | null;
+  siteCode: string;
+  siteName: string;
+  latitude: number;
+  longitude: number;
+  geofenceRadiusMeters: number;
+  isActive: boolean;
+}
+
+export interface AttendanceWorkModeAssignment {
+  assignmentId: string;
+  employeeId: string;
+  workMode: "REMOTE" | "SITE";
+  fieldSiteId: string | null;
+  fieldSiteName: string | null;
+  fieldSiteCode: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  geofenceRadiusMeters: number | null;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+  checkInStartTime: string | null;
+  checkInEndTime: string | null;
+  checkOutStartTime: string | null;
+  checkOutEndTime: string | null;
+  timeZone: string | null;
+}
+
+export interface AttendanceEmployeeWorkModeAssignment extends AttendanceWorkModeAssignment {
+  employeeName: string;
+  employeeCode: string;
+}
+
+export interface AttendanceWorkModeInput {
+  workMode: "REMOTE" | "SITE";
+  fieldSiteId: string | null;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+}
+
+export interface FieldPunchLocation {
+  latitude: number;
+  longitude: number;
+  accuracyMeters: number;
+}
 
 // added by wali: Persist monthly review metadata returned by the employee-month finalization endpoint.
 export interface AttendanceMonthFinalization {
@@ -160,7 +220,11 @@ export async function listEmployeeAttendanceRequest(employeeId: string, params: 
   return response.data.data;
 }
 
-export async function getAttendanceDailySummaryRequest(params: AttendanceListParams, employeeId?: string): Promise<AttendanceDailySummary> {
+export async function getAttendanceDailySummaryRequest(
+  params: AttendanceListParams,
+  employeeId?: string,
+  employeeRosterParams?: Omit<EmployeeListParams, "page" | "limit" | "sortBy" | "sortOrder">,
+): Promise<AttendanceDailySummary> {
   const listRequest = (page: number) => employeeId
     ? listEmployeeAttendanceRequest(employeeId, { ...params, page, pageSize: 100 })
     : listAttendanceRecordsRequest({ ...params, page, pageSize: 100 });
@@ -169,19 +233,88 @@ export async function getAttendanceDailySummaryRequest(params: AttendanceListPar
     Array.from({ length: Math.max(0, firstPage.pagination.totalPages - 1) }, (_, index) => listRequest(index + 2)),
   );
   const records = [firstPage, ...otherPages].flatMap((result) => result.attendanceRecords);
+  const checkedInEmployeeIds = new Set(
+    records
+      .filter((record) => record.checkInAt)
+      .map((record) => record.employeeId),
+  );
   const employeesOnLeave = new Set(
     records
-      .filter((record) => `${record.statusCode} ${record.statusName}`.toLowerCase().includes("leave"))
+      .filter((record) => !checkedInEmployeeIds.has(record.employeeId)
+        && `${record.statusCode} ${record.statusName}`.toLowerCase().includes("leave"))
+      .map((record) => record.employeeId),
+  );
+  if (!employeeId) {
+    const summaryDate = params.dateFrom ?? params.dateTo;
+    if (summaryDate) {
+      try {
+        const response = await apiClient.get<ApiSuccessResponse<{ employeeIds: string[] }>>("/attendance/approved-leave-employees", {
+          params: {
+            date: summaryDate,
+            ...(params.branchId ? { branchId: params.branchId } : {}),
+            ...(params.departmentId ? { departmentId: params.departmentId } : {}),
+          },
+        });
+        response.data.data.employeeIds
+          .filter((id) => !checkedInEmployeeIds.has(id))
+          .forEach((id) => employeesOnLeave.add(id));
+      } catch {
+        // Keep attendance-record leave statuses available if the approved-leave lookup fails.
+      }
+    }
+  }
+  if (!employeeId && employeeRosterParams) {
+    try {
+      const firstPage = await listEmployeesRequest({
+        ...employeeRosterParams,
+        page: 1,
+        limit: 100,
+        sortBy: "first_name",
+        sortOrder: "ASC",
+        isActive: true,
+      });
+      const laterPages = await Promise.all(
+        Array.from({ length: Math.max(0, firstPage.pagination.totalPages - 1) }, (_, index) => listEmployeesRequest({
+          ...employeeRosterParams,
+          page: index + 2,
+          limit: 100,
+          sortBy: "first_name",
+          sortOrder: "ASC",
+          isActive: true,
+        })),
+      );
+      const employees = [firstPage, ...laterPages].flatMap((result) => result.employees);
+      const activeEmployeeIds = new Set(employees.filter((employee) => employee.isActive && employee.isActiveEmployment).map((employee) => employee.employeeId));
+      const employeesOnLeaveInRoster = new Set([...employeesOnLeave].filter((id) => activeEmployeeIds.has(id)));
+      const presentEmployeesInRoster = new Set(
+        records
+          .filter((record) => record.checkInAt && activeEmployeeIds.has(record.employeeId))
+          .map((record) => record.employeeId),
+      );
+      return {
+        absentEmployees: [...activeEmployeeIds].filter((id) => !presentEmployeesInRoster.has(id) && !employeesOnLeaveInRoster.has(id)).length,
+        presentEmployees: presentEmployeesInRoster.size,
+        employeesOnLeave: employeesOnLeaveInRoster.size,
+        lateArrivals: new Set(records.filter((record) => record.lateMinutes > 0).map((record) => record.employeeId)).size,
+      };
+    } catch {
+      // Keep the attendance-based cards available if the employee roster endpoint is unavailable.
+      // The absent count below falls back to attendance records because a full roster is required to infer absences.
+    }
+  }
+  const presentEmployeeIds = new Set(
+    records
+      .filter((record) => record.checkInAt || (record.countsAsPresent && !employeesOnLeave.has(record.employeeId)))
       .map((record) => record.employeeId),
   );
   return {
     // added by wali: Count distinct employees whose daily attendance status is configured to count as absent.
-    absentEmployees: new Set(records.filter((record) => record.countsAsAbsent).map((record) => record.employeeId)).size,
-    presentEmployees: new Set(
-      records
-        .filter((record) => record.countsAsPresent && !`${record.statusCode} ${record.statusName}`.toLowerCase().includes("leave"))
-        .map((record) => record.employeeId),
-    ).size,
+    absentEmployees: new Set(records
+      .filter((record) => record.countsAsAbsent
+        && !presentEmployeeIds.has(record.employeeId)
+        && !employeesOnLeave.has(record.employeeId))
+      .map((record) => record.employeeId)).size,
+    presentEmployees: presentEmployeeIds.size,
     employeesOnLeave: employeesOnLeave.size,
     lateArrivals: new Set(records.filter((record) => record.lateMinutes > 0).map((record) => record.employeeId)).size,
   };
@@ -298,12 +431,61 @@ export async function updateAttendanceDeviceRequest(deviceId: string, input: Par
   return response.data.data.attendanceDevice;
 }
 
-export async function checkInAttendanceRequest(attendanceId: string): Promise<AttendanceRecord> {
-  const response = await apiClient.post<ApiSuccessResponse<{ attendanceRecord: AttendanceRecord }>>(`/attendance/records/${attendanceId}/check-in`, {});
+export async function listAttendanceFieldSitesRequest(): Promise<AttendanceFieldSite[]> {
+  const response = await apiClient.get<ApiSuccessResponse<{ fieldSites: AttendanceFieldSite[] }>>("/attendance/field-sites");
+  return response.data.data.fieldSites;
+}
+
+export async function createAttendanceFieldSiteRequest(input: AttendanceFieldSiteInput): Promise<AttendanceFieldSite> {
+  const response = await apiClient.post<ApiSuccessResponse<{ fieldSite: AttendanceFieldSite }>>("/attendance/field-sites", input);
+  return response.data.data.fieldSite;
+}
+
+export async function updateAttendanceFieldSiteRequest(fieldSiteId: string, input: Partial<AttendanceFieldSiteInput>): Promise<AttendanceFieldSite> {
+  const response = await apiClient.patch<ApiSuccessResponse<{ fieldSite: AttendanceFieldSite }>>(`/attendance/field-sites/${fieldSiteId}`, input);
+  return response.data.data.fieldSite;
+}
+
+export async function listEmployeeAttendanceWorkModesRequest(employeeId: string): Promise<AttendanceWorkModeAssignment[]> {
+  const response = await apiClient.get<ApiSuccessResponse<{ assignments: AttendanceWorkModeAssignment[] }>>(`/attendance/employees/${employeeId}/attendance-work-modes`);
+  return response.data.data.assignments;
+}
+
+export async function listCompanyAttendanceWorkModesRequest(workMode: "REMOTE" | "SITE"): Promise<AttendanceEmployeeWorkModeAssignment[]> {
+  const response = await apiClient.get<ApiSuccessResponse<{ assignments: AttendanceEmployeeWorkModeAssignment[] }>>(`/attendance/work-modes?workMode=${workMode}`);
+  return response.data.data.assignments;
+}
+
+export async function getSelfAttendanceWorkModeRequest(): Promise<AttendanceWorkModeAssignment | null> {
+  const response = await apiClient.get<ApiSuccessResponse<{ assignment: AttendanceWorkModeAssignment | null }>>("/attendance/self/work-mode");
+  return response.data.data.assignment;
+}
+
+export async function assignEmployeeAttendanceWorkModeRequest(employeeId: string, input: AttendanceWorkModeInput): Promise<AttendanceWorkModeAssignment> {
+  const response = await apiClient.post<ApiSuccessResponse<{ assignment: AttendanceWorkModeAssignment }>>(`/attendance/employees/${employeeId}/attendance-work-modes`, input);
+  return response.data.data.assignment;
+}
+
+export async function updateEmployeeAttendanceWorkModeRequest(employeeId: string, assignmentId: string, input: AttendanceWorkModeInput): Promise<AttendanceWorkModeAssignment> {
+  const response = await apiClient.patch<ApiSuccessResponse<{ assignment: AttendanceWorkModeAssignment }>>(`/attendance/employees/${employeeId}/attendance-work-modes/${assignmentId}`, input);
+  return response.data.data.assignment;
+}
+
+export async function deactivateEmployeeAttendanceWorkModeRequest(employeeId: string, assignmentId: string): Promise<void> {
+  await apiClient.delete<ApiSuccessResponse<{ assignmentId: string; isActive: boolean }>>(`/attendance/employees/${employeeId}/attendance-work-modes/${assignmentId}`);
+}
+
+export async function checkInAttendanceRequest(attendanceId: string, input: Partial<FieldPunchLocation> = {}): Promise<AttendanceRecord> {
+  const response = await apiClient.post<ApiSuccessResponse<{ attendanceRecord: AttendanceRecord }>>(`/attendance/records/${attendanceId}/check-in`, input);
   return response.data.data.attendanceRecord;
 }
 
-export async function checkOutAttendanceRequest(attendanceId: string): Promise<AttendanceRecord> {
-  const response = await apiClient.post<ApiSuccessResponse<{ attendanceRecord: AttendanceRecord }>>(`/attendance/records/${attendanceId}/check-out`, {});
+export async function checkInSelfAttendanceRequest(input: Partial<FieldPunchLocation> = {}): Promise<AttendanceRecord> {
+  const response = await apiClient.post<ApiSuccessResponse<{ attendanceRecord: AttendanceRecord }>>("/attendance/self/check-in", input);
+  return response.data.data.attendanceRecord;
+}
+
+export async function checkOutAttendanceRequest(attendanceId: string, input: Partial<FieldPunchLocation> = {}): Promise<AttendanceRecord> {
+  const response = await apiClient.post<ApiSuccessResponse<{ attendanceRecord: AttendanceRecord }>>(`/attendance/records/${attendanceId}/check-out`, input);
   return response.data.data.attendanceRecord;
 }

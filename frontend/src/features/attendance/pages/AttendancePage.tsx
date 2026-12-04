@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { Building2, CalendarCheck2, CheckCircle2, Clock3, Download, History, RefreshCw, Search, Umbrella, UserCheck, UsersRound } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Building2, CalendarCheck2, CheckCircle2, Clock3, Download, History, RefreshCw, Search, UsersRound } from "lucide-react";
 import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
 import { normalizeApiError } from "../../../api/api-error";
@@ -12,7 +12,7 @@ import { listDepartmentsRequest } from "../../organisation/api/organisation.api"
 import { EmployeeMenuSelect } from "../../employees/components/EmployeeMenuSelect";
 import { OrganisationEmptyState } from "../../organisation/components/OrganisationEmptyState";
 import { listAttendanceRecordsRequest, listEmployeeAttendanceRequest } from "../api/attendance.api";
-import { useAttendanceDailySummary, useAttendanceRecords, useAttendanceShifts, useCheckInAttendance, useCheckOutAttendance } from "../hooks/useAttendance";
+import { useAttendanceDailySummary, useAttendanceRecords, useAttendanceShifts, useSelfCheckInAttendance, useCheckOutAttendance, useSelfAttendanceWorkMode } from "../hooks/useAttendance";
 import type { AttendanceRecord } from "../types/attendance.types";
 import "../attendance.css";
 
@@ -39,6 +39,29 @@ function displayHours(minutes: number) {
   return remainder ? `${hours}h ${remainder}m` : `${hours}h`;
 }
 
+function displayLateDuration(minutes: number) {
+  const hours = Math.floor(minutes / 60);
+  const remainder = minutes % 60;
+  return `${String(hours).padStart(2, "0")}:${String(remainder).padStart(2, "0")}:00`;
+}
+
+function isInsidePunchWindow(now: Date, timeZone: string | null, start: string | null, end: string | null) {
+  if (!start || !end) return false;
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: timeZone ?? undefined,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(now);
+  const values = Object.fromEntries(parts.filter((part) => part.type !== "literal").map((part) => [part.type, part.value]));
+  const punchMinute = Number(values.hour) * 60 + Number(values.minute);
+  const startMinute = Number(start.slice(0, 2)) * 60 + Number(start.slice(3, 5));
+  const endMinute = Number(end.slice(0, 2)) * 60 + Number(end.slice(3, 5));
+  return startMinute <= endMinute
+    ? punchMinute >= startMinute && punchMinute <= endMinute
+    : punchMinute >= startMinute || punchMinute <= endMinute;
+}
+
 export function AttendancePage() {
   const user = useAuthStore((state) => state.user);
   const { hasAnyPermission, hasPermission, isBranchAdmin } = usePermissions();
@@ -46,9 +69,15 @@ export function AttendancePage() {
   const employeeId = user?.employeeId ?? undefined;
   const today = localDate();
   const [showPreviousRecords, setShowPreviousRecords] = useState(false);
+  const [punchClock, setPunchClock] = useState(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setPunchClock(new Date()), 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const isOverview = !showPreviousRecords;
   const canViewTeam = hasAnyPermission(["attendance.view", "attendance.manage", "attendance.finalize"]);
   const personalView = !canViewTeam && Boolean(employeeId && hasPermission("employee.view_self"));
+  const selfWorkModeQuery = useSelfAttendanceWorkMode(Boolean(personalView && employeeId));
   const companyIdentityQuery = useCurrentCompanyIdentity(companyId ?? null);
   const [search, setSearch] = useState("");
   const [branchId, setBranchId] = useState("ALL");
@@ -89,28 +118,51 @@ export function AttendancePage() {
   }), [branchId, dateFrom, dateTo, departmentId, finalizationStatus, page, personalView, search, shiftId, showPreviousRecords, today]);
   const queryEnabled = Boolean(personalView ? employeeId : companyId);
   const query = useAttendanceRecords(queryParams, personalView ? employeeId : undefined, queryEnabled);
-  const summaryQuery = useAttendanceDailySummary(queryParams, personalView ? employeeId : undefined, queryEnabled && !showPreviousRecords);
-  const checkInMutation = useCheckInAttendance();
+  const employeeRosterParams = !personalView && hasPermission("employee.view_all") ? {
+    ...(companyId ? { companyId } : {}),
+    ...(branchId !== "ALL" ? { branchId } : {}),
+    ...(departmentId !== "ALL" ? { departmentId } : {}),
+    ...(search.trim() ? { search: search.trim() } : {}),
+  } : undefined;
+  const summaryQuery = useAttendanceDailySummary(queryParams, undefined, queryEnabled && !showPreviousRecords && !personalView, employeeRosterParams);
+  const checkInMutation = useSelfCheckInAttendance();
   const checkOutMutation = useCheckOutAttendance();
   const records = query.data?.attendanceRecords ?? [];
   const visibleRecords = personalView && search.trim()
     ? records.filter((record) => `${record.statusName} ${record.shiftName ?? ""} ${record.scheduleName ?? ""} ${record.notes ?? ""}`.toLowerCase().includes(search.trim().toLowerCase()))
     : records;
   const todayRecord = personalView && !showPreviousRecords ? records.find((record) => record.attendanceDate.slice(0, 10) === today) : undefined;
+  const todayCheckedIn = Boolean(todayRecord?.checkInAt);
+  const todayCheckedOut = Boolean(todayRecord?.checkOutAt);
+  const selfModeAssignment = selfWorkModeQuery.data;
+  const hasAssignedPunchWindows = selfModeAssignment?.workMode === "REMOTE" || selfModeAssignment?.workMode === "SITE";
+  const checkInWindowOpen = !hasAssignedPunchWindows || isInsidePunchWindow(punchClock, selfModeAssignment?.timeZone ?? null, selfModeAssignment?.checkInStartTime ?? null, selfModeAssignment?.checkInEndTime ?? null);
+  const checkOutWindowOpen = !hasAssignedPunchWindows || isInsidePunchWindow(punchClock, selfModeAssignment?.timeZone ?? null, selfModeAssignment?.checkOutStartTime ?? null, selfModeAssignment?.checkOutEndTime ?? null);
   const busy = checkInMutation.isPending || checkOutMutation.isPending;
   const totalRecords = query.data?.pagination.totalRecords ?? records.length;
   const hasRecordFilters = Boolean(showPreviousRecords || search.trim() || branchId !== "ALL" || departmentId !== "ALL" || shiftId !== "ALL" || finalizationStatus !== "ALL");
 
-  async function handleCheckIn(record: AttendanceRecord) {
+  function getCurrentLocation(): Promise<{ latitude: number; longitude: number; accuracyMeters: number }> {
+    if (!navigator.geolocation) return Promise.reject(new Error("This device does not support location access."));
+    return new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(
+      (position) => resolve({ latitude: position.coords.latitude, longitude: position.coords.longitude, accuracyMeters: position.coords.accuracy }),
+      (error) => reject(new Error(error.code === error.PERMISSION_DENIED ? "Allow location access in your browser to mark site attendance." : "Could not get an accurate location. Move to an open area and try again.")),
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 },
+    ));
+  }
+
+  async function handleCheckIn() {
     try {
-      await checkInMutation.mutateAsync(record.attendanceId);
+      const input = selfWorkModeQuery.data?.workMode === "SITE" ? await getCurrentLocation() : {};
+      await checkInMutation.mutateAsync(input);
       toast.success("You’re checked in.");
     } catch (error) { toast.error(normalizeApiError(error).message); }
   }
 
   async function handleCheckOut(record: AttendanceRecord) {
     try {
-      await checkOutMutation.mutateAsync(record.attendanceId);
+      const input = selfWorkModeQuery.data?.workMode === "SITE" ? await getCurrentLocation() : {};
+      await checkOutMutation.mutateAsync({ attendanceId: record.attendanceId, input });
       toast.success("You’re checked out.");
     } catch (error) { toast.error(normalizeApiError(error).message); }
   }
@@ -153,8 +205,8 @@ export function AttendancePage() {
         return `"${raw.replaceAll('"', '""')}"`;
       };
       const rows = [
-        ["Employee", "Employee code", "Date", "Shift", "Work schedule", "Check-in timestamp", "Check-out timestamp", "Work minutes", "Late minutes", "Status", "Review"],
-        ...allRecords.map((record) => [record.employeeName, record.employeeCode, record.attendanceDate.slice(0, 10), record.shiftName ?? "", record.scheduleName ?? "", record.checkInAt ?? "", record.checkOutAt ?? "", record.totalWorkMinutes, record.lateMinutes, record.statusName, record.isFinalized ? "Finalized" : "Open"]),
+        ["Employee", "Employee code", "Date", "Shift", "Work schedule", "Check-in timestamp", "Check-out timestamp", "Work minutes", "Late duration (HH:MM:SS)", "Status", "Review"],
+        ...allRecords.map((record) => [record.employeeName, record.employeeCode, record.attendanceDate.slice(0, 10), record.shiftName ?? "", record.scheduleName ?? "", record.checkInAt ?? "", record.checkOutAt ?? "", record.totalWorkMinutes, displayLateDuration(record.lateMinutes), record.statusName, record.isFinalized ? "Finalized" : "Open"]),
       ];
       const csv = `\uFEFF${rows.map((row) => row.map(cell).join(",")).join("\r\n")}`;
       const blobUrl = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
@@ -187,14 +239,14 @@ export function AttendancePage() {
         <div className="wf-org-hero__scope"><div className="wf-org-hero__scope-icon"><Building2 size={20} /></div><div><span>Working company</span><strong>{companyIdentityQuery.data?.displayName ?? (companyIdentityQuery.isLoading ? "Loading company…" : "Your company")}</strong></div></div>
       </header>
 
-      {isOverview && <div className="wf-org-health-strip wf-attendance-health">
+      {isOverview && !personalView && <div className="wf-org-health-strip wf-attendance-health">
         <div><span><UserCheck size={16} /></span><strong>{summaryQuery.data?.presentEmployees ?? "—"}</strong><small>Present today</small></div>
         <div><span><UsersRound size={16} /></span><strong>{summaryQuery.data?.absentEmployees ?? (summaryQuery.isLoading ? "—" : 0)}</strong><small>Absent today</small></div>
         <div><span><Umbrella size={16} /></span><strong>{summaryQuery.data?.employeesOnLeave ?? "—"}</strong><small>On leave today</small></div>
         <div><span><Clock3 size={16} /></span><strong>{summaryQuery.data?.lateArrivals ?? "—"}</strong><small>Late arrivals today</small></div>
       </div>}
 
-      {isOverview && personalView && todayRecord && <section className="wf-attendance-punch-card"><div className="wf-attendance-punch-card__copy"><span className="wf-org-hero__eyebrow">Today · {displayDate(today)}</span><h2>{todayRecord.checkInAt ? todayRecord.checkOutAt ? "Your workday is complete" : "You’re checked in" : "Ready to start your day?"}</h2><p>{todayRecord.checkInAt ? `Checked in at ${displayTime(todayRecord.checkInAt)}${todayRecord.checkOutAt ? ` · checked out at ${displayTime(todayRecord.checkOutAt)}` : ""}` : "Use the button to record your check-in."}</p></div><div className="wf-attendance-punch-card__action">{!todayRecord.checkInAt ? <button type="button" className="wf-org-button wf-org-button--primary" disabled={busy || todayRecord.isFinalized} onClick={() => void handleCheckIn(todayRecord)}><Clock3 size={16} /> Check in</button> : !todayRecord.checkOutAt ? <button type="button" className="wf-org-button wf-org-button--primary" disabled={busy || todayRecord.isFinalized} onClick={() => void handleCheckOut(todayRecord)}><CheckCircle2 size={16} /> Check out</button> : <span className="wf-attendance-complete"><CheckCircle2 size={16} /> Completed</span>}</div></section>}
+      {isOverview && personalView && <section className="wf-attendance-punch-card"><div className="wf-attendance-punch-card__copy"><span className="wf-org-hero__eyebrow">Today · {displayDate(today)}</span><h2>{todayCheckedIn ? todayCheckedOut ? "Your workday is complete" : "You’re checked in" : "Ready to start your day?"}</h2><p>{selfModeAssignment?.workMode === "SITE" ? `Site attendance · ${selfModeAssignment.fieldSiteName ?? "Assigned site"}. Location is checked for every punch.` : selfModeAssignment?.workMode === "REMOTE" ? "Remote attendance" : "Use the button to record your check-in."}{todayRecord?.checkInAt ? ` · Checked in at ${displayTime(todayRecord.checkInAt)}${todayRecord.checkOutAt ? ` · checked out at ${displayTime(todayRecord.checkOutAt)}` : ""}` : ""}{selfWorkModeQuery.isError ? " · Attendance settings could not be loaded. Refresh the page before punching." : ""}</p></div><div className="wf-attendance-punch-card__action">{!todayCheckedIn && checkInWindowOpen ? <button type="button" className="wf-org-button wf-org-button--primary" disabled={busy || Boolean(todayRecord?.isFinalized) || selfWorkModeQuery.isLoading || selfWorkModeQuery.isError} onClick={() => void handleCheckIn()}><Clock3 size={16} /> Check in</button> : todayCheckedIn && !todayCheckedOut && todayRecord && checkOutWindowOpen ? <button type="button" className="wf-org-button wf-org-button--primary" disabled={busy || todayRecord.isFinalized || selfWorkModeQuery.isLoading || selfWorkModeQuery.isError} onClick={() => void handleCheckOut(todayRecord)}><CheckCircle2 size={16} /> Check out</button> : todayCheckedOut ? <span className="wf-attendance-complete"><CheckCircle2 size={16} /> Completed</span> : hasAssignedPunchWindows ? <span className="wf-org-hero__eyebrow">{!todayCheckedIn ? selfModeAssignment?.checkInStartTime && selfModeAssignment.checkInEndTime ? `Check-in window: ${selfModeAssignment.checkInStartTime.slice(0, 5)}–${selfModeAssignment.checkInEndTime.slice(0, 5)}` : "Check-in window is not configured" : selfModeAssignment?.checkOutStartTime && selfModeAssignment.checkOutEndTime ? `Check-out window: ${selfModeAssignment.checkOutStartTime.slice(0, 5)}–${selfModeAssignment.checkOutEndTime.slice(0, 5)}` : "Check-out window is not configured"}</span> : null}</div></section>}
 
       <section className="wf-org-resource wf-attendance-resource">
         <header className="wf-org-resource-toolbar">
@@ -214,7 +266,7 @@ export function AttendancePage() {
         </header>
 
         {query.isLoading ? <div className="wf-org-table-skeleton">Loading attendance records…</div> : query.isError ? <OrganisationEmptyState title="Attendance records could not be loaded" description="Check your connection and try again." error={normalizeApiError(query.error).message} canCreate={false} onCreate={() => undefined} onRetry={() => void query.refetch()} isRetrying={query.isFetching} /> : visibleRecords.length === 0 ? <OrganisationEmptyState title={hasRecordFilters ? "No matching records" : "No attendance records yet"} description={hasRecordFilters ? "Try another search, filter or date range." : personalView ? "Your attendance records will appear here when they are available." : "Attendance records will appear here as employees check in or records are created."} canCreate={false} onCreate={() => undefined} onRetry={() => void query.refetch()} isRetrying={query.isFetching} /> : (
-          <div className="wf-org-table-wrap"><table className="wf-org-table wf-attendance-table"><thead><tr>{!personalView && <th>Employee</th>}<th>Date</th><th>Schedule</th><th>Check in</th><th>Check out</th><th>Work time</th><th>Late</th><th>Review</th></tr></thead><tbody>{visibleRecords.map((record) => <tr key={record.attendanceId}>{!personalView && <td><div className="wf-org-record-title"><span className="wf-org-record-icon"><UsersRound size={16} /></span><div><strong>{record.employeeName}</strong><small>{record.employeeCode}{record.branchName ? ` · ${record.branchName}` : ""}</small></div></div></td>}<td>{displayDate(record.attendanceDate)}</td><td><div className="wf-org-contact-lines"><span>{record.shiftName ?? "No shift"}</span><span>{record.scheduleName ?? "No schedule"}</span></div></td><td>{displayTime(record.checkInAt)}</td><td>{displayTime(record.checkOutAt)}</td><td>{displayHours(record.totalWorkMinutes)}</td><td>{record.lateMinutes > 0 ? `${record.lateMinutes} min` : "—"}</td><td><span className={`wf-attendance-review ${record.isFinalized ? "is-finalized" : ""}`}>{record.isFinalized ? "Finalized" : "Open"}</span></td></tr>)}</tbody></table></div>
+          <div className="wf-org-table-wrap"><table className="wf-org-table wf-attendance-table"><thead><tr>{!personalView && <th>Employee</th>}<th>Date</th><th>Schedule</th><th>Check in</th><th>Check out</th><th>Work time</th><th>Late</th><th>Review</th></tr></thead><tbody>{visibleRecords.map((record) => <tr key={record.attendanceId} className={!showPreviousRecords && record.lateMinutes > 0 ? "wf-attendance-row--late" : undefined}>{!personalView && <td><div className="wf-org-record-title"><span className="wf-org-record-icon"><UsersRound size={16} /></span><div><strong>{record.employeeName}</strong><small>{record.employeeCode}{record.branchName ? ` · ${record.branchName}` : ""}</small></div></div></td>}<td>{displayDate(record.attendanceDate)}</td><td><div className="wf-org-contact-lines"><span>{record.shiftName ?? "No shift"}</span><span>{record.scheduleName ?? "No schedule"}</span></div></td><td>{displayTime(record.checkInAt)}</td><td>{displayTime(record.checkOutAt)}</td><td>{displayHours(record.totalWorkMinutes)}</td><td>{record.lateMinutes > 0 ? displayLateDuration(record.lateMinutes) : "—"}</td><td><span className={`wf-attendance-review ${record.isFinalized ? "is-finalized" : ""}`}>{record.isFinalized ? "Finalized" : "Open"}</span></td></tr>)}</tbody></table></div>
         )}
         {(query.data?.pagination.totalPages ?? 0) > 1 && <footer className="wf-attendance-pagination"><span>Page {page} of {query.data?.pagination.totalPages}</span><div><button type="button" disabled={page <= 1} onClick={() => setPage((current) => Math.max(1, current - 1))}>Previous</button><button type="button" disabled={page >= (query.data?.pagination.totalPages ?? 1)} onClick={() => setPage((current) => current + 1)}>Next</button></div></footer>}
       </section>
