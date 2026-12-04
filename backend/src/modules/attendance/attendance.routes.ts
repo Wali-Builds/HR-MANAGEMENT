@@ -25,6 +25,7 @@ import {
 import {
   assignEmployeeAttendancePolicyController,
   checkInAttendanceController,
+  checkInSelfAttendanceController,
   checkOutAttendanceController,
   createAttendanceDeviceController,
   createAttendanceRecordController,
@@ -38,6 +39,7 @@ import {
   listAttendanceBreaksController,
   listAttendanceDevicesController,
   listAttendanceRecordsController,
+  listApprovedLeaveEmployeesController,
   listBiometricLogsController,
   listEmployeeAttendanceController,
   listEmployeeAttendancePoliciesController,
@@ -50,6 +52,7 @@ import {
 import {
   assignEmployeeAttendancePolicyRequestSchema,
   attendanceCheckInRequestSchema,
+  selfAttendanceCheckInRequestSchema,
   attendanceCheckOutRequestSchema,
   createAttendanceDeviceRequestSchema,
   createAttendanceRecordRequestSchema,
@@ -63,6 +66,7 @@ import {
   listAttendanceBreaksRequestSchema,
   listAttendanceDevicesRequestSchema,
   listAttendanceRecordsRequestSchema,
+  listApprovedLeaveEmployeesRequestSchema,
   listBiometricLogsRequestSchema,
   listEmployeeAttendancePoliciesRequestSchema,
   listEmployeeAttendanceRequestSchema,
@@ -221,6 +225,16 @@ attendanceRouter.post(
  */
 
 attendanceRouter.get(
+  "/approved-leave-employees",
+  validateRequest(
+    listApprovedLeaveEmployeesRequestSchema
+  ),
+  asyncHandler(
+    listApprovedLeaveEmployeesController
+  )
+);
+
+attendanceRouter.get(
   "/records",
   validateRequest(
     listAttendanceRecordsRequestSchema
@@ -270,6 +284,13 @@ attendanceRouter.patch(
  * Employee self check-in and check-out are
  * validated inside the service layer.
  */
+
+attendanceRouter.post(
+  "/self/check-in",
+  requireAnyPermission("employee.view_self", "attendance.manage"),
+  validateRequest(selfAttendanceCheckInRequestSchema),
+  asyncHandler(checkInSelfAttendanceController)
+);
 
 attendanceRouter.post(
   "/records/:attendanceRecordId/check-in",

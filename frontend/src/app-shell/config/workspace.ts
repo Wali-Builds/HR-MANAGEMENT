@@ -394,7 +394,7 @@ const moduleNavigation: Partial<
     // added by wali: Give authorized reviewers a dedicated inbox for attendance records and punch changes.
     { label: "Approvals", to: "/attendance/approvals", permissions: ["attendance.view", "attendance.finalize", "attendance.manage", "attendance.adjustment.view", "attendance.adjustment.manage", "attendance.adjustment.approve"] },
     // added by wali: Keep device and employee mapping configuration at the end of Attendance navigation.
-    { label: "Configuration", to: "/attendance/configuration", permissions: ["employee.view_all", "biometric.manage"] },
+    { label: "Configuration", to: "/attendance/configuration", permissions: ["employee.view_all", "biometric.manage", "attendance.manage"] },
   ],
 
   roles: [

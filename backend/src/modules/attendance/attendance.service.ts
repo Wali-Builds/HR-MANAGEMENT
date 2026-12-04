@@ -5,6 +5,10 @@ import {
 import type {
   AuthContext
 } from "../auth/auth.types.js";
+import {
+  assertFieldPunchInsideSite,
+  findEffectiveEmployeeAttendanceWorkMode
+} from "./attendance-field.service.js";
 
 import {
   assignEmployeeAttendancePolicyRecord,
@@ -23,6 +27,8 @@ import {
   findAttendanceEmployeeById,
   findAttendancePolicyById,
   findAttendanceRecordById,
+  findAttendanceRecordByEmployeeDate,
+  findAttendanceEmployeeTimeZone,
   findAttendanceStatusByCode,
   findDefaultAttendancePolicy,
   findEffectiveAttendancePolicyAssignment,
@@ -34,6 +40,7 @@ import {
   listAttendanceDeviceRecords,
   listAttendancePolicyRecords,
   listAttendanceRecordRecords,
+  listApprovedLeaveEmployeeIdsForDate,
   listAttendanceStatusRecords,
   listBiometricLogRecords,
   listBiometricLogsForProcessing,
@@ -58,6 +65,7 @@ import type {
   AttendanceDeviceListQuery,
   AttendanceLookupQuery,
   AttendancePolicyAssignmentListQuery,
+  ApprovedLeaveEmployeesQuery,
   AttendanceRecordListQuery,
   BiometricLogListQuery,
   CreateAttendanceDeviceInput,
@@ -2196,6 +2204,51 @@ async function assertSelfAttendanceSource(
   }
 }
 
+async function assertSelfPunchInsideWindow(
+  companyId: string,
+  employeeId: string,
+  shiftId: string | null,
+  punchKind: "CHECK_IN" | "CHECK_OUT"
+): Promise<void> {
+  if (shiftId === null) {
+    throw new AppError({
+      message: "An assigned shift is required before you can punch attendance",
+      statusCode: 422,
+      code: "ATTENDANCE_SHIFT_REQUIRED_FOR_PUNCH_WINDOW",
+    });
+  }
+  const shift = await findShiftById(companyId, shiftId);
+  const startTime = timeOnly(punchKind === "CHECK_IN" ? shift?.check_in_start_time ?? null : shift?.check_out_start_time ?? null);
+  const endTime = timeOnly(punchKind === "CHECK_IN" ? shift?.check_in_end_time ?? null : shift?.check_out_end_time ?? null);
+  if (!startTime || !endTime) {
+    throw new AppError({
+      message: `The ${punchKind === "CHECK_IN" ? "check-in" : "check-out"} window is not configured for your assigned shift`,
+      statusCode: 422,
+      code: punchKind === "CHECK_IN"
+        ? "ATTENDANCE_CHECK_IN_WINDOW_NOT_CONFIGURED"
+        : "ATTENDANCE_CHECK_OUT_WINDOW_NOT_CONFIGURED",
+    });
+  }
+
+  const timeZone = await findAttendanceEmployeeTimeZone(companyId, employeeId);
+  const localTime = getDateTimePartsInZone(new Date(), timeZone);
+  const punchMinute = Number(localTime.hour) * 60 + Number(localTime.minute);
+  const startMinute = Number(startTime.slice(0, 2)) * 60 + Number(startTime.slice(3, 5));
+  const endMinute = Number(endTime.slice(0, 2)) * 60 + Number(endTime.slice(3, 5));
+  const isInsideWindow = startMinute <= endMinute
+    ? punchMinute >= startMinute && punchMinute <= endMinute
+    : punchMinute >= startMinute || punchMinute <= endMinute;
+  if (!isInsideWindow) {
+    throw new AppError({
+      message: `You can ${punchKind === "CHECK_IN" ? "check in" : "check out"} between ${startTime.slice(0, 5)} and ${endTime.slice(0, 5)} in your attendance time zone`,
+      statusCode: 422,
+      code: punchKind === "CHECK_IN"
+        ? "ATTENDANCE_CHECK_IN_OUTSIDE_WINDOW"
+        : "ATTENDANCE_CHECK_OUT_OUTSIDE_WINDOW",
+    });
+  }
+}
+
 /*
  * =========================================================
  * Repository error translation
@@ -3891,6 +3944,27 @@ export async function listAttendanceRecords(
   };
 }
 
+export async function listApprovedLeaveEmployeesForDate(
+  query: ApprovedLeaveEmployeesQuery,
+  auth: AuthContext
+) {
+  const companyId = requireCompanyId(auth);
+  assertAttendanceViewAccess(auth);
+
+  return {
+    employeeIds: await listApprovedLeaveEmployeeIdsForDate(
+      companyId,
+      query.date,
+      {
+        ...(query.branchId ? { branchId: query.branchId } : {}),
+        ...(query.departmentId ? { departmentId: query.departmentId } : {}),
+        ...(isBranchAdmin(auth) ? { branchIds: auth.branchIds } : {}),
+        ...(isDepartmentAdmin(auth) ? { departmentIds: auth.departmentIds } : {})
+      }
+    )
+  };
+}
+
 export async function listEmployeeAttendance(
   employeeId: string,
   query:
@@ -4471,11 +4545,41 @@ export async function checkInAttendance(
       auth
     );
   } else {
-    await assertSelfAttendanceSource(
+    const assignment = await findEffectiveEmployeeAttendanceWorkMode(
       companyId,
-      record,
-      input.attendanceSource
+      employeeId,
+      requiredDateOnly(record.attendance_date),
     );
+    const attendanceSource = assignment?.workMode === "REMOTE"
+      ? "REMOTE"
+      : assignment?.workMode === "SITE"
+        ? "SITE"
+        : input.attendanceSource;
+    if (assignment?.workMode === "REMOTE" || assignment?.workMode === "SITE") {
+      await assertSelfPunchInsideWindow(companyId, employeeId, record.shift_id === null ? null : String(record.shift_id), "CHECK_IN");
+    }
+    let location = input.location ?? null;
+    if (assignment?.workMode === "SITE") {
+      if (input.latitude === undefined || input.latitude === null
+        || input.longitude === undefined || input.longitude === null
+        || input.accuracyMeters === undefined) {
+        throw new AppError({
+          message: "Allow location access and try again to check in at your assigned site",
+          statusCode: 422,
+          code: "ATTENDANCE_FIELD_LOCATION_REQUIRED"
+        });
+      }
+      assertFieldPunchInsideSite(assignment, {
+        latitude: input.latitude,
+        longitude: input.longitude,
+        accuracyMeters: input.accuracyMeters
+      });
+      location = assignment.fieldSiteName;
+    }
+    if (!assignment) {
+      await assertSelfAttendanceSource(companyId, record, attendanceSource);
+    }
+    input = { ...input, attendanceSource, location };
   }
 
   try {
@@ -4535,6 +4639,75 @@ export async function checkInAttendance(
   }
 }
 
+export async function checkInSelfAttendance(
+  input: AttendanceCheckInInput,
+  auth: AuthContext,
+  metadata: RequestMetadata
+) {
+  const companyId = requireCompanyId(auth);
+  if (!auth.employeeId) {
+    throw new AppError({ message: "A linked employee account is required", statusCode: 403, code: "EMPLOYEE_ACCOUNT_REQUIRED" });
+  }
+  const employee = await getEmployeeOrThrow(auth.employeeId);
+  assertEmployeeCompany(auth, employee);
+  assertEmployeeActive(employee);
+  const timeZone = await findAttendanceEmployeeTimeZone(companyId, auth.employeeId);
+  const attendanceDate = dateInTimeZone(new Date().toISOString(), timeZone);
+  const workModeAssignment = await findEffectiveEmployeeAttendanceWorkMode(companyId, auth.employeeId, attendanceDate);
+  if (workModeAssignment?.workMode === "SITE") {
+    if (input.latitude === undefined || input.latitude === null
+      || input.longitude === undefined || input.longitude === null
+      || input.accuracyMeters === undefined) {
+      throw new AppError({
+        message: "Allow location access and try again to check in at your assigned site",
+        statusCode: 422,
+        code: "ATTENDANCE_FIELD_LOCATION_REQUIRED"
+      });
+    }
+    assertFieldPunchInsideSite(workModeAssignment, {
+      latitude: input.latitude,
+      longitude: input.longitude,
+      accuracyMeters: input.accuracyMeters,
+    });
+  }
+  let record = await findAttendanceRecordByEmployeeDate(companyId, auth.employeeId, attendanceDate);
+  if (!record) {
+    const setup = await resolveAttendanceSetup(companyId, employee, attendanceDate, {});
+    if (workModeAssignment?.workMode === "REMOTE" || workModeAssignment?.workMode === "SITE") {
+      await assertSelfPunchInsideWindow(companyId, auth.employeeId, setup.shiftId, "CHECK_IN");
+    }
+    try {
+      record = await createAttendanceRecordRecord({
+        companyId,
+        employeeId: auth.employeeId,
+        attendanceDate,
+        shiftId: setup.shiftId,
+        scheduleId: setup.scheduleId,
+        policyId: setup.policyId,
+        scheduledStartAt: setup.scheduledStartAt,
+        scheduledEndAt: setup.scheduledEndAt,
+        checkInAt: null,
+        checkOutAt: null,
+        statusCode: "ABSENT",
+        attendanceSource: "SYSTEM",
+        checkInLocation: null,
+        checkOutLocation: null,
+        checkInLatitude: null,
+        checkInLongitude: null,
+        checkOutLatitude: null,
+        checkOutLongitude: null,
+        notes: null,
+        isManuallyModified: false,
+      }, createActor(auth), metadata);
+    } catch (error) {
+      // A simultaneous first punch can win the employee/date unique key; reuse its row.
+      record = await findAttendanceRecordByEmployeeDate(companyId, auth.employeeId, attendanceDate);
+      if (!record) return translateRepositoryError(error);
+    }
+  }
+  return checkInAttendance(String(record.attendance_id), input, auth, metadata);
+}
+
 export async function checkOutAttendance(
   attendanceId: string,
   input:
@@ -4567,11 +4740,41 @@ export async function checkOutAttendance(
       auth
     );
   } else {
-    await assertSelfAttendanceSource(
+    const assignment = await findEffectiveEmployeeAttendanceWorkMode(
       companyId,
-      record,
-      input.attendanceSource
+      employeeId,
+      requiredDateOnly(record.attendance_date),
     );
+    const attendanceSource = assignment?.workMode === "REMOTE"
+      ? "REMOTE"
+      : assignment?.workMode === "SITE"
+        ? "SITE"
+        : input.attendanceSource;
+    if (assignment?.workMode === "REMOTE" || assignment?.workMode === "SITE") {
+      await assertSelfPunchInsideWindow(companyId, employeeId, record.shift_id === null ? null : String(record.shift_id), "CHECK_OUT");
+    }
+    let location = input.location ?? null;
+    if (assignment?.workMode === "SITE") {
+      if (input.latitude === undefined || input.latitude === null
+        || input.longitude === undefined || input.longitude === null
+        || input.accuracyMeters === undefined) {
+        throw new AppError({
+          message: "Allow location access and try again to check out at your assigned site",
+          statusCode: 422,
+          code: "ATTENDANCE_FIELD_LOCATION_REQUIRED"
+        });
+      }
+      assertFieldPunchInsideSite(assignment, {
+        latitude: input.latitude,
+        longitude: input.longitude,
+        accuracyMeters: input.accuracyMeters
+      });
+      location = assignment.fieldSiteName;
+    }
+    if (!assignment) {
+      await assertSelfAttendanceSource(companyId, record, attendanceSource);
+    }
+    input = { ...input, attendanceSource, location };
   }
 
   try {

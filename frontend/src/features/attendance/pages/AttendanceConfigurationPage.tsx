@@ -19,6 +19,7 @@ import { OrganisationEmptyState } from "../../organisation/components/Organisati
 import { OrganisationField, TextInput } from "../../organisation/components/OrganisationField";
 import { useCreateAttendanceDevice, useAttendanceDevices, useUpdateAttendanceDevice } from "../hooks/useAttendance";
 import type { AttendanceDevice, AttendanceDeviceInput } from "../types/attendance.types";
+import { AttendanceFieldConfiguration } from "../components/AttendanceFieldConfiguration";
 import "../attendance.css";
 
 interface DeviceForm {
@@ -55,13 +56,15 @@ function AttendanceConfigurationPageContent() {
   const canViewEmployees = hasPermission("employee.view_all");
   const canUpdateEmployees = hasPermission("employee.update");
   const canManageDevices = hasPermission("biometric.manage") || hasPermission("attendance.manage");
+  // Field attendance setup is part of the same configuration area as biometric devices.
+  const canManageField = hasPermission("biometric.manage") || hasPermission("attendance.manage");
   const companyIdentityQuery = useCurrentCompanyIdentity(companyId ?? null);
   const [employeeSearch, setEmployeeSearch] = useState("");
   const [employeeBranchId, setEmployeeBranchId] = useState("ALL");
   const [employeeDepartmentId, setEmployeeDepartmentId] = useState("ALL");
   const [employeePage, setEmployeePage] = useState(1);
   // added by wali: Keep employee mapping and hardware management in separate compact panels.
-  const [configurationSection, setConfigurationSection] = useState<"employees" | "devices">("employees");
+  const [configurationSection, setConfigurationSection] = useState<"employees" | "devices" | "remote" | "site">("employees");
   const [deviceSearch, setDeviceSearch] = useState("");
   // added by wali: Let admins narrow the hardware list to devices registered at one branch.
   const [deviceBranchId, setDeviceBranchId] = useState("ALL");
@@ -71,7 +74,17 @@ function AttendanceConfigurationPageContent() {
   const [editingDevice, setEditingDevice] = useState<AttendanceDevice | null>(null);
   const [deviceForm, setDeviceForm] = useState<DeviceForm>(emptyDeviceForm);
   const [deviceErrors, setDeviceErrors] = useState<Record<string, string>>({});
-  const activeConfigurationSection = canViewEmployees ? configurationSection : "devices";
+  const selectedSectionIsAllowed =
+    (configurationSection === "employees" && canViewEmployees)
+    || (configurationSection === "devices" && canManageDevices)
+    || ((configurationSection === "remote" || configurationSection === "site") && canManageField);
+  const activeConfigurationSection = selectedSectionIsAllowed
+    ? configurationSection
+    : canViewEmployees
+      ? "employees"
+      : canManageDevices
+        ? "devices"
+        : "remote";
 
   // added by wali: Keep branch and department filters scoped to employee device mapping only.
   const employeeParams = useMemo(() => ({
@@ -247,9 +260,11 @@ function AttendanceConfigurationPageContent() {
         {canManageDevices && <><div><span><Cpu size={16} /></span><strong>{deviceSummaryQuery.isLoading || deviceSummaryQuery.isError ? "—" : summaryDevices.filter((device) => device.isActive).length}</strong><small>Active devices</small></div><div><span><Activity size={16} /></span><strong>{deviceSummaryQuery.isLoading || deviceSummaryQuery.isError ? "—" : summaryDevices.filter((device) => device.syncStatus?.toUpperCase() === "ONLINE").length}</strong><small>Online devices</small></div></>}
       </div>
 
-      {canViewEmployees && canManageDevices && <nav className="wf-attendance-configuration-tabs" role="tablist" aria-label="Attendance configuration sections">
-        <button type="button" role="tab" aria-selected={activeConfigurationSection === "employees"} className={activeConfigurationSection === "employees" ? "is-active" : ""} onClick={() => setConfigurationSection("employees")}>Employee mapping</button>
-        <button type="button" role="tab" aria-selected={activeConfigurationSection === "devices"} className={activeConfigurationSection === "devices" ? "is-active" : ""} onClick={() => setConfigurationSection("devices")}>Hardware connections</button>
+      {(canViewEmployees || canManageDevices || canManageField) && <nav className="wf-attendance-configuration-tabs" role="tablist" aria-label="Attendance configuration sections">
+        {canViewEmployees && <button type="button" role="tab" aria-selected={activeConfigurationSection === "employees"} className={activeConfigurationSection === "employees" ? "is-active" : ""} onClick={() => setConfigurationSection("employees")}>Employee mapping</button>}
+        {canManageDevices && <button type="button" role="tab" aria-selected={activeConfigurationSection === "devices"} className={activeConfigurationSection === "devices" ? "is-active" : ""} onClick={() => setConfigurationSection("devices")}>Hardware connections</button>}
+        {canManageField && <button type="button" role="tab" aria-selected={activeConfigurationSection === "remote"} className={activeConfigurationSection === "remote" ? "is-active" : ""} onClick={() => setConfigurationSection("remote")}>Remote attendance</button>}
+        {canManageField && <button type="button" role="tab" aria-selected={activeConfigurationSection === "site"} className={activeConfigurationSection === "site" ? "is-active" : ""} onClick={() => setConfigurationSection("site")}>Site attendance</button>}
       </nav>}
 
       {activeConfigurationSection === "employees" && canViewEmployees && <section className="wf-org-resource wf-attendance-resource">
@@ -275,6 +290,8 @@ function AttendanceConfigurationPageContent() {
           <div className="wf-org-table-wrap"><table className="wf-org-table wf-attendance-table"><thead><tr><th>Device</th><th>Branch and location</th><th>Connection</th><th>Last sync</th><th>Status</th><th className="wf-attendance-action-column">Actions</th></tr></thead><tbody>{devices.map((device) => <tr key={device.deviceId}><td><div className="wf-org-record-title"><span className="wf-org-record-icon"><Cpu size={16} /></span><div><strong>{device.deviceName}</strong><small>{device.deviceCode} · {device.deviceType}</small></div></div></td><td><div className="wf-org-contact-lines"><span>{device.branchName ?? "Company-wide"}</span><span><MapPin size={13} /> {device.physicalLocation ?? "No location set"}</span></div></td><td>{device.ipAddress ? `${device.ipAddress}${device.portNumber ? `:${device.portNumber}` : ""}` : "Push/API connection"}</td><td>{device.lastSyncAt ? new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(new Date(device.lastSyncAt)) : "No sync received"}</td><td><span className={`wf-attendance-status ${device.isActive ? "is-present" : "is-absent"}`}><span />{device.isActive ? device.syncStatus ?? "Active" : "Inactive"}</span></td><td className="wf-attendance-action-column"><div className="wf-org-row-actions"><button type="button" className="wf-attendance-config-edit" disabled={updateDeviceMutation.isPending || createDeviceMutation.isPending} onClick={(event) => openEditDeviceDialog(device, event)} title="Edit device configuration"><Edit3 size={14} />Edit</button><button type="button" className={`wf-attendance-device-toggle ${device.isActive ? "is-deactivate" : "is-activate"}`} disabled={updateDeviceMutation.isPending} onClick={() => void toggleDevice(device)} title={device.isActive ? "Deactivate device" : "Activate device"} aria-label={device.isActive ? "Deactivate device" : "Activate device"}>{device.isActive ? <X size={15} /> : <Check size={15} />}</button></div></td></tr>)}</tbody></table></div>
         )}
       </section>}
+
+      {canManageField && (activeConfigurationSection === "remote" || activeConfigurationSection === "site") && <AttendanceFieldConfiguration section={activeConfigurationSection} />}
 
       <OrganisationDialog open={Boolean(mappingEmployee)} title="Assign attendance machine ID" subtitle={mappingEmployee ? `Map ${mappingEmployee.fullName} to the identifier sent by the attendance device.` : ""} submitLabel="Save machine ID" busy={updateEmployeeMutation.isPending} onClose={() => setMappingEmployee(null)} onSubmit={saveMapping}>
         <div className="wf-org-form-grid"><OrganisationField label="Employee"><TextInput value={mappingEmployee ? `${mappingEmployee.fullName} · ${mappingEmployee.employeeCode}` : ""} disabled /></OrganisationField><OrganisationField label="Attendance machine ID" hint="This value must match the employee ID sent in the device punch payload."><TextInput autoFocus value={biometricIdentifier} maxLength={100} onChange={(event) => setBiometricIdentifier(event.target.value)} placeholder="Enter the ID stored on the device" /></OrganisationField></div>

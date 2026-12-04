@@ -1350,6 +1350,9 @@ export const attendanceCheckInBodySchema =
         longitudeSchema
           .optional(),
 
+      accuracyMeters:
+        z.preprocess(queryNumber, z.number().positive().max(1000)).optional(),
+
       notes:
         nullableText(2000)
           .optional()
@@ -1392,6 +1395,9 @@ export const attendanceCheckOutBodySchema =
       longitude:
         longitudeSchema
           .optional(),
+
+      accuracyMeters:
+        z.preprocess(queryNumber, z.number().positive().max(1000)).optional(),
 
       notes:
         nullableText(2000)
@@ -1655,6 +1661,22 @@ export const listAttendanceRecordsRequestSchema =
       attendanceRecordListQuerySchema
   });
 
+export const listApprovedLeaveEmployeesRequestSchema =
+  z.object({
+    body:
+      z.object({}).passthrough(),
+
+    params:
+      z.object({}).passthrough(),
+
+    query:
+      z.object({
+        date: dateOnlySchema,
+        branchId: databaseIdSchema.optional(),
+        departmentId: databaseIdSchema.optional()
+      }).strict()
+  });
+
 export const listEmployeeAttendanceRequestSchema =
   z.object({
     body:
@@ -1714,6 +1736,12 @@ export const attendanceCheckInRequestSchema =
     query:
       z.object({}).passthrough()
   });
+
+export const selfAttendanceCheckInRequestSchema = z.object({
+  body: attendanceCheckInBodySchema,
+  params: z.object({}).passthrough(),
+  query: z.object({}).passthrough(),
+});
 
 export const attendanceCheckOutRequestSchema =
   z.object({
@@ -1852,6 +1880,11 @@ export type UpdateAttendanceRecordInput =
 export type AttendanceRecordListQuery =
   z.infer<
     typeof attendanceRecordListQuerySchema
+  >;
+
+export type ApprovedLeaveEmployeesQuery =
+  z.infer<
+    typeof listApprovedLeaveEmployeesRequestSchema.shape.query
   >;
 
 export type EmployeeAttendanceListQuery =

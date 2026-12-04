@@ -558,6 +558,12 @@ function mapLeaveRequest(
     chargeableUnits:
       numericValue(row.chargeable_units),
 
+    balanceRestoredUnits:
+      numericValue(row.balance_restored_units),
+
+    notTakenDayCount:
+      numericValue(row.not_taken_day_count),
+
     reason: row.reason,
 
     contactNumber: row.contact_number,
@@ -686,6 +692,20 @@ function mapLeaveRequestDay(
 
     isChargeable:
       databaseBoolean(row.is_chargeable),
+
+    wasNotTaken:
+      row.not_taken_at !== null,
+
+    notTakenAt:
+      row.not_taken_at === null
+        ? null
+        : requiredDateTimeIso(row.not_taken_at),
+
+    attendanceId:
+      nullableId(row.not_taken_attendance_id),
+
+    balanceRestoredUnits:
+      numericValue(row.balance_restored_units),
 
     createdAt:
       requiredDateTimeIso(row.created_at),

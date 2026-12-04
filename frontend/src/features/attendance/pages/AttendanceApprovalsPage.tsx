@@ -49,6 +49,12 @@ function approvalDuration(minutes: number) {
   return rest ? `${hours}h ${rest}m` : `${hours}h`;
 }
 
+function approvalLateDuration(minutes: number) {
+  const hours = Math.floor(minutes / 60);
+  const remainder = minutes % 60;
+  return `${String(hours).padStart(2, "0")}:${String(remainder).padStart(2, "0")}:00`;
+}
+
 function monthLabel(yearMonth: string) {
   return new Intl.DateTimeFormat("en", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${yearMonth}-01T00:00:00Z`));
 }
@@ -269,7 +275,7 @@ export function AttendanceApprovalsPage() {
       return <tr key={key}><td className="wf-attendance-spreadsheet__employee"><div><strong>{employee.employeeName}</strong><small>{employee.employeeCode}{employee.branchName ? ` · ${employee.branchName}` : ""}</small></div></td>{days.map((day) => {
         const record = recordByDate.get(day);
         return <td key={day} className={record ? "wf-attendance-spreadsheet__day is-recorded" : "wf-attendance-spreadsheet__day"} title={record ? `${employee.employeeName} · ${approvalDate(day)}` : `${approvalDate(day)} · No record`}>
-          {record ? <div className="wf-attendance-spreadsheet__cell"><span>In <b>{approvalTime(record.checkInAt)}</b></span><span>Out <b>{approvalTime(record.checkOutAt)}</b></span><span>Break <b>{approvalDuration(record.totalBreakMinutes)}</b></span><span>Work <b>{approvalDuration(record.totalWorkMinutes)}</b></span>{record.lateMinutes > 0 && <span className="is-late">Late <b>{approvalDuration(record.lateMinutes)}</b></span>}</div> : <span className="wf-attendance-spreadsheet__empty">—</span>}
+          {record ? <div className="wf-attendance-spreadsheet__cell"><span>In <b>{approvalTime(record.checkInAt)}</b></span><span>Out <b>{approvalTime(record.checkOutAt)}</b></span><span>Break <b>{approvalDuration(record.totalBreakMinutes)}</b></span><span>Work <b>{approvalDuration(record.totalWorkMinutes)}</b></span>{record.lateMinutes > 0 && <span className="is-late">Late <b>{approvalLateDuration(record.lateMinutes)}</b></span>}</div> : <span className="wf-attendance-spreadsheet__empty">—</span>}
         </td>;
       })}<td className="wf-attendance-spreadsheet__action">{finalized ? <span className="wf-attendance-review is-finalized">Finalized</span> : canFinalize ? <button type="button" className="wf-org-button wf-org-button--primary" disabled={month.yearMonth >= currentMonth} title={month.yearMonth >= currentMonth ? "A month can be finalized after it has ended." : undefined} onClick={() => void finalizeMonth(employee)}>Finalize month</button> : <span className="wf-attendance-review">Needs review</span>}</td></tr>;
     })}</tbody></table></div>;

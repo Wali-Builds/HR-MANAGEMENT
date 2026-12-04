@@ -36,6 +36,8 @@ export interface EmployeeLeaveRequest {
   endTime: string | null;
   requestedUnits: number;
   chargeableUnits: number;
+  balanceRestoredUnits: number;
+  notTakenDayCount: number;
   reason: string;
   requestStatus: string;
   submittedAt: string | null;

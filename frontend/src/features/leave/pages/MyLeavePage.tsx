@@ -209,6 +209,7 @@ function RequestCard({ request, onEdit, onSubmit, submitting, editing }: { reque
   const isDraft = request.requestStatus === "DRAFT";
   return <article className="leave-employee__request-card">
     <div className="leave-employee__request-main"><div><strong>{request.leaveTypeName}</strong><small>{request.requestNumber} / {formatDate(request.startDate)}{request.endDate !== request.startDate ? ` - ${formatDate(request.endDate)}` : ""}</small><small>{request.reason}</small></div><span className={`leave-setup__badge leave-employee__status status-${request.requestStatus.toLowerCase()}`}>{statusLabel(request.requestStatus)}</span></div>
+    {request.notTakenDayCount > 0 && <p className="leave-employee__remarks">You attended during this approved leave. {request.notTakenDayCount} day(s) marked as not taken{request.balanceRestoredUnits > 0 ? `; ${request.balanceRestoredUnits} ${request.leaveTypeUnitType.toLowerCase()} restored to your leave balance` : "; no leave balance units were deducted for these days"}. The request remains in your history.</p>}
     {request.finalRemarks && <p className="leave-employee__remarks">Approver note: {request.finalRemarks}</p>}
     {isDraft && <div className="leave-employee__request-card-actions"><button className="leave-setup__button" type="button" disabled={submitting || editing} onClick={onEdit}>Edit draft</button><button className="leave-setup__button leave-setup__button--primary" type="button" disabled={submitting || editing} onClick={onSubmit}>{submitting ? "Submitting..." : "Submit draft"}</button></div>}
   </article>;

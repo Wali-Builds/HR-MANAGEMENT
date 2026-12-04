@@ -5,6 +5,7 @@ import type {
 import {
   databasePool
 } from "../../database/pool.js";
+import { attendanceWallClockDifferenceMinutes } from "./attendance.repository.js";
 
 import type {
   AttendanceActor,
@@ -207,6 +208,8 @@ interface EmployeeAdjustmentListFilters {
 }
 
 interface AttendanceCalculationContextRow {
+  attendance_time_zone: string | null;
+
   attendance_id:
     | string
     | number
@@ -1932,6 +1935,7 @@ async function recalculateAdjustedAttendance(
       `
         SELECT
             ar.attendance_id,
+            COALESCE(b.timezone, c.timezone, 'Asia/Karachi') AS attendance_time_zone,
             ar.status_code,
             ar.scheduled_start_at,
             ar.scheduled_end_at,
@@ -1998,6 +2002,22 @@ async function recalculateAdjustedAttendance(
             END AS scheduled_duration_minutes
 
         FROM attendance_records ar
+
+        LEFT JOIN companies c
+            ON c.company_id = ar.company_id
+
+        LEFT JOIN employee_assignments ea
+            ON ea.assignment_id = (
+              SELECT ea2.assignment_id
+              FROM employee_assignments ea2
+              WHERE ea2.employee_id = ar.employee_id
+                AND ea2.is_current = 1
+              ORDER BY ea2.effective_from DESC, ea2.assignment_id DESC
+              LIMIT 1
+            )
+
+        LEFT JOIN branches b
+            ON b.branch_id = ea.branch_id
 
         LEFT JOIN attendance_policies ap
             ON ap.policy_id =
@@ -2182,38 +2202,17 @@ async function recalculateAdjustedAttendance(
           ? scheduledDurationMinutes
           : policyFullDayMinutes;
 
-  const rawLateMinutes =
-    context.check_in_at !== null &&
-    context.scheduled_start_at !== null
-      ? Math.max(
-          0,
-          Math.floor(
-            (
-              new Date(
-                context.check_in_at
-              ).getTime() -
-              new Date(
-                context.scheduled_start_at
-              ).getTime()
-            ) /
-            60000
-          )
-        )
-      : 0;
+  const attendanceTimeZone = context.attendance_time_zone || "Asia/Karachi";
+  const rawLateMinutes = Math.max(0, attendanceWallClockDifferenceMinutes(
+    context.scheduled_start_at,
+    context.check_in_at,
+    attendanceTimeZone
+  ));
 
-  const lateGraceMinutes =
-    Math.max(
-      Number(
-        context
-          .policy_late_grace_minutes ??
-        0
-      ),
-      Number(
-        context
-          .shift_late_grace_minutes ??
-        0
-      )
-    );
+  const lateGraceMinutes = Math.max(
+    0,
+    Number(context.shift_late_grace_minutes ?? 0)
+  );
 
   const lateMinutes =
     Math.max(
@@ -2222,24 +2221,11 @@ async function recalculateAdjustedAttendance(
         lateGraceMinutes
     );
 
-  const rawEarlyMinutes =
-    context.check_out_at !== null &&
-    context.scheduled_end_at !== null
-      ? Math.max(
-          0,
-          Math.floor(
-            (
-              new Date(
-                context.scheduled_end_at
-              ).getTime() -
-              new Date(
-                context.check_out_at
-              ).getTime()
-            ) /
-            60000
-          )
-        )
-      : 0;
+  const rawEarlyMinutes = Math.max(0, -attendanceWallClockDifferenceMinutes(
+    context.scheduled_end_at,
+    context.check_out_at,
+    attendanceTimeZone
+  ));
 
   const earlyGraceMinutes =
     Math.max(
