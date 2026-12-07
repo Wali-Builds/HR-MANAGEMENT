@@ -31,7 +31,6 @@ export interface EmployeeDocumentListParams {
   search?: string;
   category?: string;
   expiryStatus: EmployeeDocumentExpiryStatus;
-  confidentialOnly: boolean;
 }
 
 export interface EmployeeDocumentMetadataInput {
@@ -40,7 +39,6 @@ export interface EmployeeDocumentMetadataInput {
   documentNumber: string | null;
   issueDate: string | null;
   expiryDate: string | null;
-  isConfidential: boolean;
 }
 
 export interface UploadEmployeeDocumentInput

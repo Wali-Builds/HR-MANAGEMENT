@@ -353,15 +353,6 @@ const moduleNavigation: Partial<
     //   ],
     // },
     {
-      label: "Documents",
-      to: "/employees/documents",
-      permissions: [
-        "employee.view_all",
-        "employee.view_self",
-        "employee.update",
-      ],
-    },
-    {
       label: "Access",
       to: "/employees/access",
       permissions: ["users.manage"],

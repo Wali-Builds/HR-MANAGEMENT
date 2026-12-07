@@ -18,7 +18,6 @@ import {
 import { DashboardPage } from "./features/dashboard/pages/DashboardPage";
 import { SubscriptionPlansPage } from "./features/subscriptions";
 import { CompanySubscriptionPage } from "./features/subscriptions/pages/CompanySubscriptionPage";
-import { EmployeeDocumentsPage } from "./features/employee-documents";
 import {
   EmployeeFormPage,
   EmployeeRecordPage,
@@ -124,10 +123,6 @@ export default function App() {
             <Route path="/projects" element={<ProjectsPage />} />
           </Route>
 
-          {/* edited by wali: Keep employee document access with company workforce administrators for now. */}
-          <Route element={<PermissionRoute permissions={["employee.view_all", "employee.update"]} />}>
-            <Route path="/employees/documents" element={<EmployeeDocumentsPage />} />
-          </Route>
           <Route element={<PermissionRoute permissions={["users.manage"]} />}>
             <Route path="/employees/access" element={<WorkforceAccessPage />} />
           </Route>

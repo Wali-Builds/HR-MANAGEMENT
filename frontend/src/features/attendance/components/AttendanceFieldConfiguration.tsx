@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { normalizeApiError } from "../../../api/api-error";
 import { useAuthStore } from "../../../app/store/auth.store";
+import { usePermissions } from "../../../hooks/usePermissions";
 import { listEmployeesRequest } from "../../employees/api/employee.api";
 import { EmployeeMenuSelect } from "../../employees/components/EmployeeMenuSelect";
 import { OrganisationEmptyState } from "../../organisation/components/OrganisationEmptyState";
@@ -21,6 +22,8 @@ function localDate() {
 
 export function AttendanceFieldConfiguration({ section }: { section: "remote" | "site" }) {
   const companyId = useAuthStore((state) => state.user?.companyId);
+  const { isCompanyAdmin } = usePermissions();
+  const canManageSites = isCompanyAdmin;
   const [employeeSearch, setEmployeeSearch] = useState("");
   const [remoteEmployeeId, setRemoteEmployeeId] = useState("");
   const [siteEmployeeId, setSiteEmployeeId] = useState("");
@@ -194,16 +197,16 @@ export function AttendanceFieldConfiguration({ section }: { section: "remote" | 
 
     {section === "site" && <>
     <section className="wf-org-resource wf-attendance-resource">
-      <header className="wf-org-resource-toolbar"><div className="wf-org-resource-toolbar__heading"><div><span>Surveyors and field staff</span><h2>Sites and Geofences</h2><p>Create an attendance area, then assign an employee. Site punches require accurate GPS inside the configured boundary.</p></div></div></header>
-      <form className="wf-attendance-site-form" onSubmit={(event) => void saveSite(event)}>
+      <header className="wf-org-resource-toolbar"><div className="wf-org-resource-toolbar__heading"><div><span>Surveyors and field staff</span><h2>Sites and Geofences</h2><p>{canManageSites ? "Create an attendance area, then assign an employee. Site punches require accurate GPS inside the configured boundary." : "Assign employees to a configured attendance area. Site punches require accurate GPS inside the configured boundary."}</p></div></div></header>
+      {canManageSites && <form className="wf-attendance-site-form" onSubmit={(event) => void saveSite(event)}>
         <OrganisationField label="Site code"><TextInput value={siteForm.siteCode} maxLength={80} onChange={(event) => setSiteForm((current) => ({ ...current, siteCode: event.target.value }))} placeholder="e.g. SURVEY-01" /></OrganisationField>
         <OrganisationField label="Site name"><TextInput value={siteForm.siteName} maxLength={150} onChange={(event) => setSiteForm((current) => ({ ...current, siteName: event.target.value }))} placeholder="e.g. North district survey" /></OrganisationField>
         <OrganisationField label="Latitude"><TextInput type="number" step="any" min="-90" max="90" value={siteForm.latitude} onChange={(event) => setSiteForm((current) => ({ ...current, latitude: event.target.value }))} placeholder="24.8607" /></OrganisationField>
         <OrganisationField label="Longitude"><TextInput type="number" step="any" min="-180" max="180" value={siteForm.longitude} onChange={(event) => setSiteForm((current) => ({ ...current, longitude: event.target.value }))} placeholder="67.0011" /></OrganisationField>
         <OrganisationField label="Allowed radius (metres)"><TextInput type="number" min="25" max="5000" value={siteForm.geofenceRadiusMeters} onChange={(event) => setSiteForm((current) => ({ ...current, geofenceRadiusMeters: event.target.value }))} /></OrganisationField>
         <button type="submit" className="wf-org-button wf-org-button--primary" disabled={createSite.isPending}><Plus size={15} /> Add site</button>
-      </form>
-      {sitesQuery.isLoading ? <div className="wf-org-table-skeleton">Loading field sites…</div> : sitesQuery.isError ? <OrganisationEmptyState title="Field sites could not be loaded" description="Check your connection and try again." error={normalizeApiError(sitesQuery.error).message} canCreate={false} onCreate={() => undefined} onRetry={() => void sitesQuery.refetch()} isRetrying={sitesQuery.isFetching} /> : sites.length === 0 ? <div className="wf-attendance-field-empty"><MapPin size={18} /> Add a field site to assign attendance boundaries.</div> : <div className="wf-org-table-wrap"><table className="wf-org-table wf-attendance-table"><thead><tr><th>Site</th><th>Centre coordinates</th><th>Allowed radius</th><th>Status</th><th className="wf-attendance-action-heading">Action</th></tr></thead><tbody>{sites.map((site) => <tr key={site.fieldSiteId}><td><div className="wf-org-record-title"><span className="wf-org-record-icon"><MapPin size={16} /></span><div><strong>{site.siteName}</strong><small>{site.siteCode}</small></div></div></td><td>{site.latitude.toFixed(6)}, {site.longitude.toFixed(6)}</td><td>{site.geofenceRadiusMeters} m</td><td>{site.isActive ? "Active" : "Inactive"}</td><td className="wf-attendance-action-cell"><div className="wf-attendance-row-actions"><button type="button" className="wf-attendance-edit-action" onClick={() => openEditSite(site)}><Edit3 size={14} /> Edit</button><button type="button" className={site.isActive ? "wf-attendance-destructive-action" : "wf-attendance-site-toggle is-inactive"} onClick={() => void toggleSite(site)} disabled={updateSite.isPending}>{site.isActive ? "Deactivate" : "Activate"}</button></div></td></tr>)}</tbody></table></div>}
+      </form>}
+      {sitesQuery.isLoading ? <div className="wf-org-table-skeleton">Loading field sites…</div> : sitesQuery.isError ? <OrganisationEmptyState title="Field sites could not be loaded" description="Check your connection and try again." error={normalizeApiError(sitesQuery.error).message} canCreate={false} onCreate={() => undefined} onRetry={() => void sitesQuery.refetch()} isRetrying={sitesQuery.isFetching} /> : sites.length === 0 ? <div className="wf-attendance-field-empty"><MapPin size={18} /> {canManageSites ? "Add a field site to assign attendance boundaries." : "Ask a company administrator to configure a field site first."}</div> : <div className="wf-org-table-wrap"><table className="wf-org-table wf-attendance-table"><thead><tr><th>Site</th><th>Centre coordinates</th><th>Allowed radius</th><th>Status</th>{canManageSites && <th className="wf-attendance-action-heading">Action</th>}</tr></thead><tbody>{sites.map((site) => <tr key={site.fieldSiteId}><td><div className="wf-org-record-title"><span className="wf-org-record-icon"><MapPin size={16} /></span><div><strong>{site.siteName}</strong><small>{site.siteCode}</small></div></div></td><td>{site.latitude.toFixed(6)}, {site.longitude.toFixed(6)}</td><td>{site.geofenceRadiusMeters} m</td><td>{site.isActive ? "Active" : "Inactive"}</td>{canManageSites && <td className="wf-attendance-action-cell"><div className="wf-attendance-row-actions"><button type="button" className="wf-attendance-edit-action" onClick={() => openEditSite(site)}><Edit3 size={14} /> Edit</button><button type="button" className={site.isActive ? "wf-attendance-destructive-action" : "wf-attendance-site-toggle is-inactive"} onClick={() => void toggleSite(site)} disabled={updateSite.isPending}>{site.isActive ? "Deactivate" : "Activate"}</button></div></td>}</tr>)}</tbody></table></div>}
     </section>
     <section className="wf-org-resource wf-attendance-resource">
       <header className="wf-org-resource-toolbar"><div className="wf-org-resource-toolbar__heading"><div><span>FIELD ASSIGNMENT</span><h2>Assign a surveyor</h2><p>Choose the employee, attendance site, and assignment dates.</p></div></div></header>

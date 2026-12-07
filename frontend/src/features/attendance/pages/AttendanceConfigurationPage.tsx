@@ -53,11 +53,12 @@ function AttendanceConfigurationPageContent() {
   const { hasPermission, isBranchAdmin } = usePermissions();
   const motion = useRequiredOrganisationDialogMotion();
   const companyId = user?.companyId ?? undefined;
-  const canViewEmployees = hasPermission("employee.view_all");
+  const isDepartmentAdmin = Boolean(user?.permissions.some((permission) => permission.trim().toUpperCase() === "DEPARTMENT_ADMIN") && user.departmentIds.length > 0);
+  const canViewEmployees = hasPermission("employee.view_all") && !isDepartmentAdmin;
   const canUpdateEmployees = hasPermission("employee.update");
   const canManageDevices = hasPermission("biometric.manage") || hasPermission("attendance.manage");
   // Field attendance setup is part of the same configuration area as biometric devices.
-  const canManageField = hasPermission("biometric.manage") || hasPermission("attendance.manage");
+  const canManageField = hasPermission("biometric.manage") || hasPermission("attendance.manage") || hasPermission("attendance.work_mode.manage");
   const companyIdentityQuery = useCurrentCompanyIdentity(companyId ?? null);
   const [employeeSearch, setEmployeeSearch] = useState("");
   const [employeeBranchId, setEmployeeBranchId] = useState("ALL");

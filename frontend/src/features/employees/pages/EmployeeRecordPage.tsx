@@ -29,7 +29,7 @@ import { ArchiveEmployeeDialog } from "../components/ArchiveEmployeeDialog";
 import { EmployeeAvatar } from "../components/EmployeeAvatar";
 import { EmployeeStatusBadge } from "../components/EmployeeStatusBadge";
 import { useEmployee, useUpdateEmployee } from "../hooks/useEmployees";
-import { EmployeeDocumentsPanel } from "../../employee-documents/pages/EmployeeDocumentsPage";
+import { EmployeeDocumentsPanel } from "../../employee-documents/pages/EmployeeDocumentsPanel";
 import { listEmployeeBankAccountsRequest, uploadEmployeeProfilePhotoRequest } from "../api/employee.api";
 
 export function EmployeeRecordPage() {
@@ -257,8 +257,8 @@ export function EmployeeRecordPage() {
                           <span className={isCurrent ? "emp-assignment-history__status is-current" : "emp-assignment-history__status"}>{isCurrent ? "Current" : "Previous"}</span>
                         </header>
                         <div className="emp-assignment-history__details">
-                          <div><span>Effective period</span><strong>{record.effectiveFrom ?? "—"} to {record.effectiveTo ?? (isCurrent ? "Current" : "Not recorded")}</strong></div>
                           <div><span>Project</span><strong>{record.projectName ?? "No project"}</strong></div>
+                          <div><span>Deployment period</span><strong>{record.effectiveFrom ?? "—"} to {record.effectiveTo ?? (isCurrent ? "Current" : "Not recorded")}</strong></div>
                           <div><span>Reporting manager</span><strong>{record.reportingManagerName || "No manager"}</strong></div>
                           {record.transferReason ? <div><span>Reason for change</span><strong>{record.transferReason}</strong></div> : null}
                         </div>

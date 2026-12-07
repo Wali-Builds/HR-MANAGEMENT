@@ -5,7 +5,6 @@ import {
   FileText,
   FileUp,
   LoaderCircle,
-  LockKeyhole,
   RefreshCw,
   Search,
   UserRound,
@@ -51,6 +50,7 @@ import type {
   EmployeeDocumentMetadataInput,
   UploadEmployeeDocumentInput,
 } from "../types/employee-document.types";
+import "../employee-documents-workspace.css";
 
 const COMMON_CATEGORIES = [
   "",
@@ -76,7 +76,7 @@ function saveBlob(blob: Blob, filename: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
-function EmployeeDocumentsPageContent({ embeddedEmployeeId }: { embeddedEmployeeId?: string }) {
+function EmployeeDocumentsPanelContent({ embeddedEmployeeId }: { embeddedEmployeeId: string }) {
   const dialogMotion = useRequiredOrganisationDialogMotion();
   const user = useAuthStore((state) => state.user);
   const { hasPermission, isPlatformAdmin } = usePermissions();
@@ -95,7 +95,6 @@ function EmployeeDocumentsPageContent({ embeddedEmployeeId }: { embeddedEmployee
   const deferredDocumentSearch = useDeferredValue(documentSearch.trim());
   const [category, setCategory] = useState("");
   const [expiryStatus, setExpiryStatus] = useState<EmployeeDocumentExpiryStatus>("ALL");
-  const [confidentialOnly, setConfidentialOnly] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [editingDocument, setEditingDocument] = useState<EmployeeDocument | null>(null);
   const [replacingDocument, setReplacingDocument] = useState<EmployeeDocument | null>(null);
@@ -214,7 +213,6 @@ function EmployeeDocumentsPageContent({ embeddedEmployeeId }: { embeddedEmployee
   const documentParams = useMemo(
     () => ({
       expiryStatus,
-      confidentialOnly,
       ...(deferredDocumentSearch
         ? { search: deferredDocumentSearch }
         : {}),
@@ -222,7 +220,6 @@ function EmployeeDocumentsPageContent({ embeddedEmployeeId }: { embeddedEmployee
     }),
     [
       category,
-      confidentialOnly,
       deferredDocumentSearch,
       expiryStatus,
     ],
@@ -443,15 +440,6 @@ function EmployeeDocumentsPageContent({ embeddedEmployeeId }: { embeddedEmployee
 
           <EmployeeMenuSelect className="doc-filter-select" value={expiryStatus} placeholder="All expiry states" options={[{ value: "ALL", label: "All expiry states" }, { value: "VALID", label: "Valid with expiry" }, { value: "EXPIRED", label: "Expired" }, { value: "NO_EXPIRY", label: "No expiry" }]} onChange={(value) => setExpiryStatus(value as EmployeeDocumentExpiryStatus)} disabled={!selectedEmployeeId} allowClear={false} />
 
-          <label className="doc-confidential-filter">
-            <input
-              type="checkbox"
-              checked={confidentialOnly}
-              onChange={(event) => setConfidentialOnly(event.target.checked)}
-              disabled={!selectedEmployeeId}
-            />
-            <LockKeyhole size={13} /> Confidential only
-          </label>
         </div>
       </header>
 
@@ -526,7 +514,6 @@ function EmployeeDocumentsPageContent({ embeddedEmployeeId }: { embeddedEmployee
               <div className="doc-selected-employee__metrics">
                 <span><b>{documents.length}</b> visible documents</span>
                 <span><b>{documents.filter((item) => item.isExpired).length}</b> expired</span>
-                <span><b>{documents.filter((item) => item.isConfidential).length}</b> confidential</span>
               </div>
             </header>
           ) : null}
@@ -562,11 +549,11 @@ function EmployeeDocumentsPageContent({ embeddedEmployeeId }: { embeddedEmployee
               <span><FileText size={29} /></span>
               <h2>No matching documents</h2>
               <p>
-                {deferredDocumentSearch || category || expiryStatus !== "ALL" || confidentialOnly
+                {deferredDocumentSearch || category || expiryStatus !== "ALL"
                   ? "Change the filters to see other records."
                   : "Upload the first document for this employee."}
               </p>
-              {canManage && !deferredDocumentSearch && !category && expiryStatus === "ALL" && !confidentialOnly ? (
+              {canManage && !deferredDocumentSearch && !category && expiryStatus === "ALL" ? (
                 <button type="button" className="doc-primary-button" onClick={(event) => { dialogMotion.capture(event); setUploadOpen(true); }}>
                   <FileUp size={16} /> Upload first document
                 </button>
@@ -631,11 +618,6 @@ function EmployeeDocumentsPageContent({ embeddedEmployeeId }: { embeddedEmployee
   );
 }
 
-// edited by wali: Provide shared trigger-origin motion to employee document forms.
-export function EmployeeDocumentsPage() {
-  return <OrganisationDialogMotionProvider><EmployeeDocumentsPageContent /></OrganisationDialogMotionProvider>;
-}
-
 export function EmployeeDocumentsPanel({ employeeId }: { employeeId: string }) {
-  return <OrganisationDialogMotionProvider><EmployeeDocumentsPageContent embeddedEmployeeId={employeeId} /></OrganisationDialogMotionProvider>;
+  return <OrganisationDialogMotionProvider><EmployeeDocumentsPanelContent embeddedEmployeeId={employeeId} /></OrganisationDialogMotionProvider>;
 }

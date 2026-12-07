@@ -6,7 +6,6 @@ import {
   FileSpreadsheet,
   FileText,
   FileType2,
-  LockKeyhole,
   Pencil,
   RefreshCw,
   Trash2,
@@ -68,8 +67,6 @@ export function EmployeeDocumentTable({
           <tr>
             <th>Document</th>
             <th>Category</th>
-            <th>Reference</th>
-            <th>Issue / expiry</th>
             <th>Size</th>
             <th>Uploaded by</th>
             <th aria-label="Actions" />
@@ -87,28 +84,12 @@ export function EmployeeDocumentTable({
                     <strong>{document.documentTitle ?? document.originalFilename}</strong>
                     <small>{document.originalFilename}</small>
                   </div>
-                  {document.isConfidential ? (
-                    <span className="doc-confidential-badge" title="Confidential">
-                      <LockKeyhole size={11} />
-                    </span>
-                  ) : null}
                 </div>
               </td>
               <td>
                 <span className="doc-category-badge">
                   {formatCategory(document.documentCategory)}
                 </span>
-              </td>
-              <td>{document.documentNumber ?? "—"}</td>
-              <td>
-                <div className="doc-date-cell">
-                  <span>{document.issueDate ?? "No issue date"}</span>
-                  <strong className={document.isExpired ? "is-expired" : ""}>
-                    {document.expiryDate
-                      ? `${document.isExpired ? "Expired" : "Expires"} ${document.expiryDate}`
-                      : "No expiry"}
-                  </strong>
-                </div>
               </td>
               <td>{formatBytes(document.fileSizeBytes)}</td>
               <td>

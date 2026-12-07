@@ -20,7 +20,6 @@ function appendMetadata(
   formData.append("documentNumber", input.documentNumber ?? "");
   formData.append("issueDate", input.issueDate ?? "");
   formData.append("expiryDate", input.expiryDate ?? "");
-  formData.append("isConfidential", String(input.isConfidential));
 }
 
 export async function listEmployeeDocumentsRequest(

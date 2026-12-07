@@ -14,7 +14,6 @@ export function DashboardLayout() {
       location.pathname.startsWith("/companies") ||
       location.pathname.startsWith("/employees/organisation/") ||
       location.pathname === "/employees" ||
-      location.pathname === "/employees/documents" ||
       location.pathname === "/employees/access" ||
       location.pathname === "/employees/assignments" ||
       /^\/employees\/[^/]+$/.test(location.pathname) ||

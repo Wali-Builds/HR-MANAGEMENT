@@ -40,7 +40,6 @@ interface MetadataValues {
   documentNumber: string;
   issueDate: string;
   expiryDate: string;
-  isConfidential: boolean;
 }
 
 const emptyMetadata: MetadataValues = {
@@ -49,7 +48,6 @@ const emptyMetadata: MetadataValues = {
   documentNumber: "",
   issueDate: "",
   expiryDate: "",
-  isConfidential: true,
 };
 
 function toMetadataInput(
@@ -61,20 +59,7 @@ function toMetadataInput(
     documentNumber: values.documentNumber.trim() || null,
     issueDate: values.issueDate || null,
     expiryDate: values.expiryDate || null,
-    isConfidential: values.isConfidential,
   };
-}
-
-function validateDates(values: MetadataValues): string | null {
-  if (
-    values.issueDate &&
-    values.expiryDate &&
-    values.expiryDate < values.issueDate
-  ) {
-    return "Expiry date cannot be before the issue date.";
-  }
-
-  return null;
 }
 
 interface DialogFrameProps {
@@ -154,64 +139,6 @@ function MetadataFields({ values, onChange }: MetadataFieldsProps) {
         />
       </label>
 
-      <label className="doc-field">
-        <span>Document number</span>
-        <input
-          value={values.documentNumber}
-          onChange={(event) =>
-            onChange({
-              ...values,
-              documentNumber: event.target.value,
-            })
-          }
-          placeholder="Reference or certificate number"
-        />
-      </label>
-
-      <label className="doc-field">
-        <span>Issue date</span>
-        <input
-          type="date"
-          value={values.issueDate}
-          onChange={(event) =>
-            onChange({
-              ...values,
-              issueDate: event.target.value,
-            })
-          }
-        />
-      </label>
-
-      <label className="doc-field">
-        <span>Expiry date</span>
-        <input
-          type="date"
-          value={values.expiryDate}
-          onChange={(event) =>
-            onChange({
-              ...values,
-              expiryDate: event.target.value,
-            })
-          }
-        />
-      </label>
-
-      <label className="doc-confidential-toggle">
-        <input
-          type="checkbox"
-          checked={values.isConfidential}
-          onChange={(event) =>
-            onChange({
-              ...values,
-              isConfidential: event.target.checked,
-            })
-          }
-        />
-        <span>
-          <strong>Confidential document</strong>
-          <small>Mark this document as confidential.</small>
-        </span>
-      </label>
     </div>
   );
 }
@@ -323,13 +250,6 @@ export function EmployeeDocumentUploadDialog({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-
-    const dateError = validateDates(values);
-    if (dateError) {
-      setError(dateError);
-      return;
-    }
-
     if (files.length === 0) {
       setError("Add at least one file to upload.");
       return;
@@ -404,9 +324,7 @@ export function EmployeeDocumentEditDialog({
     documentNumber: document.documentNumber ?? "",
     issueDate: document.issueDate ?? "",
     expiryDate: document.expiryDate ?? "",
-    isConfidential: document.isConfidential,
   });
-  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setValues({
@@ -415,19 +333,11 @@ export function EmployeeDocumentEditDialog({
       documentNumber: document.documentNumber ?? "",
       issueDate: document.issueDate ?? "",
       expiryDate: document.expiryDate ?? "",
-      isConfidential: document.isConfidential,
     });
   }, [document]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const dateError = validateDates(values);
-    if (dateError) {
-      setError(dateError);
-      return;
-    }
-
-    setError(null);
     await onSubmit(toMetadataInput(values));
   }
 
@@ -441,7 +351,6 @@ export function EmployeeDocumentEditDialog({
       <form onSubmit={(event) => void submit(event)}>
         <div className="doc-dialog__body">
           <MetadataFields values={values} onChange={setValues} />
-          {error ? <p className="doc-form-error">{error}</p> : null}
         </div>
         <footer className="doc-dialog__footer">
           <button type="button" className="doc-secondary-button" onClick={onClose}>

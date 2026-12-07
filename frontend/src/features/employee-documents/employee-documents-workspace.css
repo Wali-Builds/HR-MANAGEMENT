@@ -168,20 +168,6 @@
 }
 .doc-filter-select.emp-menu-select { width: auto; min-width: 145px; height: auto; padding: 0; color: inherit; background: transparent; border: 0; border-radius: 0; }
 .doc-filter-select.emp-menu-select .emp-menu-select__trigger { min-height: 37px; padding: 0 10px; color: #465a69; font-size: 10px; }
-.doc-confidential-filter {
-  height: 37px;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 0 11px;
-  color: #536877;
-  background: #fff;
-  border: 1px solid #cfdae2;
-  border-radius: 8px;
-  font-size: 10px;
-  white-space: nowrap;
-}
-
 .doc-workspace__body {
   min-height: 610px;
   display: grid;
@@ -339,15 +325,6 @@
 .doc-date-cell strong { display: block; }
 .doc-file-cell strong { overflow: hidden; color: #2b4353; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .doc-file-cell small { overflow: hidden; margin-top: 2px; color: #83909a; font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
-.doc-confidential-badge {
-  width: 22px;
-  height: 22px;
-  display: grid;
-  place-items: center;
-  color: #8a6320;
-  background: #fff4d8;
-  border-radius: 6px;
-}
 .doc-category-badge {
   display: inline-flex;
   padding: 4px 7px;
@@ -461,8 +438,6 @@
 .doc-dialog__body { padding: 17px; }
 .doc-dialog__fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 13px; }
 .doc-field { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-.doc-field:first-child,
-.doc-confidential-toggle { grid-column: 1 / -1; }
 .doc-field > span { color: #526573; font-size: 9px; font-weight: 750; }
 .doc-field b { color: #b64a43; }
 .doc-field input {
@@ -479,18 +454,6 @@
 }
 .doc-field input:focus { border-color: #5687c3; box-shadow: 0 0 0 3px rgba(47,107,180,.09); }
 .doc-field .emp-menu-select__trigger { min-height: 38px; padding: 0 10px; color: #273f50; border-color: #cfdbe3; border-radius: 8px; font-size: 10px; }
-.doc-confidential-toggle {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 12px;
-  background: #f6f9fc;
-  border: 1px solid #dce6ee;
-  border-radius: 9px;
-}
-.doc-confidential-toggle input { margin-top: 3px; }
-.doc-confidential-toggle strong { display: block; color: #304859; font-size: 10px; }
-.doc-confidential-toggle small { display: block; margin-top: 2px; color: #7b8b97; font-size: 8px; }
 .doc-file-drop {
   min-height: 120px;
   display: flex;
@@ -554,13 +517,10 @@
   .doc-search-field,
   .doc-compact-field,
   .doc-filter-select,
-  .doc-confidential-filter { width: 100%; max-width: none; }
   .doc-workspace__body.has-employee-rail { grid-template-columns: 1fr; }
   .doc-employee-rail { border-right: 0; border-bottom: 1px solid #dce4ea; }
   .doc-employee-list { max-height: 240px; }
   .doc-dialog__fields { grid-template-columns: 1fr; }
-  .doc-field:first-child,
-  .doc-confidential-toggle { grid-column: auto; }
 }
 
 /* Match the Leave workspace frame, hero card, and compact filter section. */
@@ -698,8 +658,7 @@
 .doc-workspace--leave-ui .doc-compact-field select,
 .doc-workspace--leave-ui .doc-compact-field .doc-compact-select .emp-menu-select__trigger,
 .doc-workspace--leave-ui .doc-filter-select,
-.doc-workspace--leave-ui .doc-filter-select.emp-menu-select .emp-menu-select__trigger,
-.doc-workspace--leave-ui .doc-confidential-filter { font-size: 13px; font-weight: 600; }
+.doc-workspace--leave-ui .doc-filter-select.emp-menu-select .emp-menu-select__trigger { font-size: 13px; font-weight: 600; }
 .doc-workspace--leave-ui .doc-compact-field .doc-compact-select .emp-menu-select__trigger,
 .doc-workspace--leave-ui .doc-filter-select.emp-menu-select .emp-menu-select__trigger { font-size: 12px; }
 .doc-workspace--leave-ui .doc-employee-rail__header strong { font-size: 14px; font-weight: 700; }
@@ -727,8 +686,6 @@
 .doc-workspace--leave-ui .doc-field > span { font-size: 12px; font-weight: 800; }
 .doc-workspace--leave-ui .doc-field input { font-size: 13px; }
 .doc-workspace--leave-ui .doc-field .emp-menu-select__trigger { font-size: 12px; }
-.doc-workspace--leave-ui .doc-confidential-toggle strong { font-size: 13px; font-weight: 700; }
-.doc-workspace--leave-ui .doc-confidential-toggle small,
 .doc-workspace--leave-ui .doc-file-drop small { font-size: 11px; font-weight: 500; }
 .doc-workspace--leave-ui .doc-file-drop strong { font-size: 13px; font-weight: 650; }
 .doc-workspace--leave-ui .doc-form-error,
