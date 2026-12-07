@@ -337,7 +337,7 @@ export function EmployeeAssignmentsPage() {
         ) : (
           <div className="wf-table-wrap">
             <table className="wf-table">
-              <thead><tr><th>Employee</th><th>Employee ID</th><th>Department</th><th>Position</th><th>Branch</th><th>Assignment effective from</th><th className="wf-assignment-actions-header">Actions</th></tr></thead>
+              <thead><tr><th>Employee</th><th>Employee ID</th><th>Department</th><th>Position</th><th>Branch</th><th className="wf-assignment-actions-header">Actions</th></tr></thead>
               <tbody>
                 {employees.map((employee) => (
                   <tr key={employee.employeeId}>
@@ -351,7 +351,6 @@ export function EmployeeAssignmentsPage() {
                     <td>{employee.assignment.departmentName ?? "—"}</td>
                     <td>{employee.assignment.positionTitle ?? "—"}</td>
                     <td>{employee.assignment.branchName ?? "—"}</td>
-                    <td>{employee.assignment.effectiveFrom ?? "—"}</td>
                     <td><button type="button" className="wf-secondary-button" onClick={() => canEditEmployees ? setEditingEmployeeId(employee.employeeId) : openAssignment(employee)}>{canEditEmployees ? "Edit assignment" : "View assignment"} <ArrowRight size={15} /></button></td>
                   </tr>
                 ))}
