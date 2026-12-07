@@ -40,7 +40,7 @@ attendanceFieldRouter.use(authenticate, requireCompletedPasswordChange);
 
 attendanceFieldRouter.get(
   "/field-sites",
-  requireAnyPermission("biometric.manage", "attendance.manage"),
+  requireAnyPermission("biometric.manage", "attendance.manage", "attendance.work_mode.manage"),
   validateRequest(listFieldSitesRequestSchema),
   asyncHandler(async (_request: Request, response: Response) => {
     const result = await listAttendanceFieldSites(authContext(response));
@@ -86,7 +86,7 @@ attendanceFieldRouter.get(
 
 attendanceFieldRouter.get(
   "/work-modes",
-  requireAnyPermission("biometric.manage", "attendance.manage"),
+  requireAnyPermission("biometric.manage", "attendance.manage", "attendance.work_mode.manage"),
   validateRequest(listCompanyWorkModesRequestSchema),
   asyncHandler(async (request: Request, response: Response) => {
     const validated = response.locals.validated as { query: { workMode?: "REMOTE" | "SITE" } };
@@ -97,7 +97,7 @@ attendanceFieldRouter.get(
 
 attendanceFieldRouter.get(
   "/employees/:employeeId/attendance-work-modes",
-  requireAnyPermission("biometric.manage", "attendance.manage"),
+  requireAnyPermission("biometric.manage", "attendance.manage", "attendance.work_mode.manage"),
   validateRequest(listEmployeeWorkModesRequestSchema),
   asyncHandler(async (_request: Request, response: Response) => {
     const validated = response.locals.validated as { params: { employeeId: string } };
@@ -108,7 +108,7 @@ attendanceFieldRouter.get(
 
 attendanceFieldRouter.post(
   "/employees/:employeeId/attendance-work-modes",
-  requireAnyPermission("biometric.manage", "attendance.manage"),
+  requireAnyPermission("biometric.manage", "attendance.manage", "attendance.work_mode.manage"),
   validateRequest(assignEmployeeWorkModeRequestSchema),
   asyncHandler(async (_request: Request, response: Response) => {
     const validated = response.locals.validated as {
@@ -123,7 +123,7 @@ attendanceFieldRouter.post(
 
 attendanceFieldRouter.patch(
   "/employees/:employeeId/attendance-work-modes/:assignmentId",
-  requireAnyPermission("biometric.manage", "attendance.manage"),
+  requireAnyPermission("biometric.manage", "attendance.manage", "attendance.work_mode.manage"),
   validateRequest(updateEmployeeWorkModeRequestSchema),
   asyncHandler(async (_request: Request, response: Response) => {
     const validated = response.locals.validated as {
@@ -142,7 +142,7 @@ attendanceFieldRouter.patch(
 
 attendanceFieldRouter.delete(
   "/employees/:employeeId/attendance-work-modes/:assignmentId",
-  requireAnyPermission("biometric.manage", "attendance.manage"),
+  requireAnyPermission("biometric.manage", "attendance.manage", "attendance.work_mode.manage"),
   validateRequest(deactivateEmployeeWorkModeRequestSchema),
   asyncHandler(async (_request: Request, response: Response) => {
     const validated = response.locals.validated as { params: { employeeId: string; assignmentId: string } };

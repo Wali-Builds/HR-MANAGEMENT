@@ -221,7 +221,7 @@ export const createEmployeeDocumentBodySchema =
           bodyBoolean,
           z.boolean()
         )
-        .default(true)
+        .default(false)
     })
     .strict()
     .superRefine(

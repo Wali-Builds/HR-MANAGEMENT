@@ -291,7 +291,9 @@ export async function loadAuthorization(
       "attendance.finalize",
       "attendance.adjustment.view",
       "attendance.adjustment.manage",
-      "attendance.adjustment.approve"
+      "attendance.adjustment.approve",
+      // Department Admins can assign remote and site attendance for employees in their departments.
+      "attendance.work_mode.manage"
     );
   }
 

@@ -93,6 +93,47 @@ function assertCompany(auth: AuthContext): string {
   return auth.companyId;
 }
 
+function assertCompanyAdministrator(auth: AuthContext) {
+  const isCompanyAdministrator = [...auth.roleCodes, ...auth.permissions].some((value) => {
+    const normalized = value.trim().toUpperCase();
+    return normalized === "COMPANY_ADMIN" || normalized === "COMP-ADMIN";
+  });
+  if (!auth.isPlatformAdmin && !isCompanyAdministrator) {
+    throw new AppError({
+      message: "Only a company administrator can manage attendance sites",
+      statusCode: 403,
+      code: "ATTENDANCE_FIELD_SITE_ADMIN_REQUIRED",
+    });
+  }
+}
+
+function departmentAdminDepartmentIds(auth: AuthContext): string[] {
+  return auth.permissions.some((permission) => permission.trim().toUpperCase() === "DEPARTMENT_ADMIN")
+    ? auth.departmentIds
+    : [];
+}
+
+async function assertEmployeeDepartmentScope(employeeId: string, companyId: string, auth: AuthContext) {
+  const departmentIds = departmentAdminDepartmentIds(auth);
+  if (departmentIds.length === 0) return;
+  const rows = await databasePool.query(
+    `SELECT e.employee_id
+       FROM employees e
+       INNER JOIN employee_assignments ea ON ea.employee_id = e.employee_id AND ea.is_current = 1
+      WHERE e.employee_id = ? AND e.company_id = ? AND e.deleted_at IS NULL
+        AND ea.department_id IN (${departmentIds.map(() => "?").join(", ")})
+      LIMIT 1`,
+    [employeeId, companyId, ...departmentIds],
+  );
+  if (rows.length === 0) {
+    throw new AppError({
+      message: "You can manage attendance assignments only for employees in your department",
+      statusCode: 403,
+      code: "ATTENDANCE_WORK_MODE_EMPLOYEE_SCOPE_DENIED",
+    });
+  }
+}
+
 export async function listAttendanceFieldSites(auth: AuthContext) {
   const companyId = assertCompany(auth);
   const rows = await databasePool.query(
@@ -108,6 +149,7 @@ export async function listAttendanceFieldSites(auth: AuthContext) {
 
 export async function createAttendanceFieldSite(input: CreateFieldSiteInput, auth: AuthContext) {
   const companyId = assertCompany(auth);
+  assertCompanyAdministrator(auth);
   if (input.branchId) {
     const branches = await databasePool.query(
       "SELECT branch_id FROM branches WHERE branch_id = ? AND company_id = ? AND deleted_at IS NULL LIMIT 1",
@@ -131,6 +173,7 @@ export async function createAttendanceFieldSite(input: CreateFieldSiteInput, aut
 
 export async function updateAttendanceFieldSite(fieldSiteId: string, input: UpdateFieldSiteInput, auth: AuthContext) {
   const companyId = assertCompany(auth);
+  assertCompanyAdministrator(auth);
   const current = await findSite(companyId, fieldSiteId);
   if (!current) throw new AppError({ message: "Field site was not found", statusCode: 404, code: "ATTENDANCE_FIELD_SITE_NOT_FOUND" });
   if (input.branchId) {
@@ -164,6 +207,7 @@ export async function updateAttendanceFieldSite(fieldSiteId: string, input: Upda
 
 export async function listEmployeeAttendanceWorkModes(employeeId: string, auth: AuthContext) {
   const companyId = assertCompany(auth);
+  await assertEmployeeDepartmentScope(employeeId, companyId, auth);
   const rows = await databasePool.query(
     `SELECT w.work_mode_assignment_id, w.employee_id, w.work_mode, w.field_site_id,
             w.effective_from, w.effective_to, s.site_name, s.site_code, s.latitude, s.longitude,
@@ -180,7 +224,15 @@ export async function listEmployeeAttendanceWorkModes(employeeId: string, auth: 
 export async function listCompanyAttendanceWorkModes(workMode: "REMOTE" | "SITE" | undefined, auth: AuthContext) {
   const companyId = assertCompany(auth);
   const modeFilter = workMode ? "AND w.work_mode = ?" : "";
-  const params = workMode ? [companyId, workMode] : [companyId];
+  const departmentIds = departmentAdminDepartmentIds(auth);
+  const departmentFilter = departmentIds.length > 0
+    ? `AND EXISTS (
+        SELECT 1 FROM employee_assignments ea_scope
+         WHERE ea_scope.employee_id = e.employee_id AND ea_scope.is_current = 1
+           AND ea_scope.department_id IN (${departmentIds.map(() => "?").join(", ")})
+      )`
+    : "";
+  const params = [...(workMode ? [companyId, workMode] : [companyId]), ...departmentIds];
   const rows = await databasePool.query(
     `SELECT w.work_mode_assignment_id, w.employee_id, w.work_mode, w.field_site_id,
             w.effective_from, w.effective_to, s.site_name, s.site_code, s.latitude, s.longitude,
@@ -191,7 +243,7 @@ export async function listCompanyAttendanceWorkModes(workMode: "REMOTE" | "SITE"
        INNER JOIN employees e ON e.employee_id = w.employee_id AND e.company_id = w.company_id
        LEFT JOIN attendance_field_sites s ON s.field_site_id = w.field_site_id
       WHERE w.company_id = ? AND w.is_active = 1 AND e.deleted_at IS NULL
-        ${modeFilter}
+        ${modeFilter} ${departmentFilter}
       ORDER BY e.first_name ASC, e.last_name ASC, w.effective_from DESC, w.work_mode_assignment_id DESC`,
     params,
   );
@@ -249,6 +301,7 @@ export async function getSelfAttendanceWorkMode(auth: AuthContext) {
 
 export async function assignEmployeeAttendanceWorkMode(employeeId: string, input: AssignWorkModeInput, auth: AuthContext) {
   const companyId = assertCompany(auth);
+  await assertEmployeeDepartmentScope(employeeId, companyId, auth);
   const connection = await databasePool.getConnection();
   let started = false;
   try {
@@ -307,6 +360,7 @@ export async function assignEmployeeAttendanceWorkMode(employeeId: string, input
 
 export async function updateEmployeeAttendanceWorkMode(employeeId: string, assignmentId: string, input: AssignWorkModeInput, auth: AuthContext) {
   const companyId = assertCompany(auth);
+  await assertEmployeeDepartmentScope(employeeId, companyId, auth);
   const connection = await databasePool.getConnection();
   let started = false;
   try {
@@ -374,6 +428,7 @@ export async function updateEmployeeAttendanceWorkMode(employeeId: string, assig
 
 export async function deactivateEmployeeAttendanceWorkMode(employeeId: string, assignmentId: string, auth: AuthContext) {
   const companyId = assertCompany(auth);
+  await assertEmployeeDepartmentScope(employeeId, companyId, auth);
   const result = await databasePool.query(
     `UPDATE employee_attendance_work_modes
         SET is_active = 0

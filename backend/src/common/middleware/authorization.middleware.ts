@@ -71,6 +71,7 @@ const BRANCH_ADMIN_PERMISSIONS = new Set([
   "attendance.adjustment.view",
   "attendance.adjustment.manage",
   "attendance.adjustment.approve",
+  "attendance.work_mode.manage",
   "attendance.scheduling.view",
   "attendance.scheduling.manage",
   "attendance.scheduling.assign",
@@ -162,7 +163,8 @@ function hasEffectivePermission(
   );
 
   if (isDepartmentAdmin) {
-    if (requestMethod.toUpperCase() === "DELETE") {
+    // Ending a work-mode assignment is a scoped deactivation, so Department Admins may do it for their employees.
+    if (requestMethod.toUpperCase() === "DELETE" && normalizedPermission !== "attendance.work_mode.manage") {
       return false;
     }
 
