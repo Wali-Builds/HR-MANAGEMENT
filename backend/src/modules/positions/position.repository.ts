@@ -324,6 +324,7 @@ export async function findPositionCodeConflict(
       -- edited by wali: NULL-safe matching handles company-wide positions without a department.
       AND department_id <=> ?
       AND position_code = ?
+      AND deleted_at IS NULL
   `;
 
   const values: unknown[] = [
@@ -434,7 +435,8 @@ export async function listPositionRecords(
   options: PositionListOptions
 ): Promise<PositionListResult> {
   const conditions: string[] = [
-    "1 = 1"
+    "p.company_id IS NOT NULL",
+    "p.deleted_at IS NULL"
   ];
 
   const values: unknown[] = [];
@@ -677,6 +679,8 @@ export async function findPositionById(
                p.reports_to_position_id
 
         WHERE p.position_id = ?
+          AND p.company_id IS NOT NULL
+          AND p.deleted_at IS NULL
         LIMIT 1
       `,
       [positionId]
@@ -896,6 +900,7 @@ export async function updatePositionRecord(
           SELECT *
           FROM positions
           WHERE position_id = ?
+            AND deleted_at IS NULL
           LIMIT 1
           FOR UPDATE
         `,
@@ -1265,6 +1270,7 @@ export async function closePositionRecord(
           SELECT *
           FROM positions
           WHERE position_id = ?
+            AND deleted_at IS NULL
           LIMIT 1
           FOR UPDATE
         `,
@@ -1322,7 +1328,7 @@ export async function closePositionRecord(
       `
         UPDATE positions
         SET
-            position_status = 'CLOSED',
+            position_status = 'INACTIVE',
             effective_to =
                 COALESCE(
                   effective_to,

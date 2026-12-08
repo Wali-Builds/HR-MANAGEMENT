@@ -4,7 +4,6 @@ import {
   Building2,
   CircleDot,
   Edit3,
-  MoreHorizontal,
   Network,
   Star,
   UsersRound,
@@ -15,7 +14,6 @@ import { toast } from "sonner";
 
 import { normalizeApiError } from "../../../api/api-error";
 import {
-  useClosePosition,
   useCreatePosition,
   useAllPositions,
   usePositions,
@@ -27,7 +25,6 @@ import type {
   PositionInput,
   PositionStatus,
 } from "../types/position.types";
-import { OrganisationConfirmDialog } from "../../organisation/components/OrganisationConfirmDialog";
 import { OrganisationDialog } from "../../organisation/components/OrganisationDialog";
 import { OrganisationEmptyState } from "../../organisation/components/OrganisationEmptyState";
 import {
@@ -130,7 +127,6 @@ function PositionsPanelContent({ companyId, canManage, view, onViewChange }: Pro
   const dialogMotion = useRequiredOrganisationDialogMotion();
   const [form, setForm] = useState<PositionFormState>(emptyForm);
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [closeTarget, setCloseTarget] = useState<Position | null>(null);
 
   const params = useMemo(
     () => ({
@@ -151,7 +147,6 @@ function PositionsPanelContent({ companyId, canManage, view, onViewChange }: Pro
   const references = useOrganisationReferences(companyId, Boolean(companyId));
   const createMutation = useCreatePosition();
   const updateMutation = useUpdatePosition();
-  const closeMutation = useClosePosition();
   const busy = createMutation.isPending || updateMutation.isPending;
   const positions = query.data?.positions ?? [];
   const pagination = query.data?.pagination;
@@ -258,15 +253,17 @@ function PositionsPanelContent({ companyId, canManage, view, onViewChange }: Pro
       currencyCode: form.currencyCode.trim().toUpperCase(),
       positionStatus: form.positionStatus,
       effectiveFrom: nullable(form.effectiveFrom),
-      effectiveTo: nullable(form.effectiveTo),
+      effectiveTo:
+        Boolean(editing?.effectiveTo) && form.positionStatus === "ACTIVE"
+          ? null
+          : nullable(form.effectiveTo),
     };
 
     try {
       if (editing) {
-        const updateInput: Partial<PositionInput> = designationLinked
-          ? { approvedHeadcount: Number(form.approvedHeadcount) }
-          : { ...input };
-        delete updateInput.companyId;
+        const updateInput: Partial<PositionInput> = {
+          approvedHeadcount: Number(form.approvedHeadcount),
+        };
         await updateMutation.mutateAsync({ positionId: editing.positionId, input: updateInput });
         toast.success("Position updated successfully");
       } else {
@@ -274,17 +271,6 @@ function PositionsPanelContent({ companyId, canManage, view, onViewChange }: Pro
         toast.success("Position created successfully");
       }
       closeForm();
-    } catch (error) {
-      toast.error(normalizeApiError(error).message);
-    }
-  }
-
-  async function closePosition() {
-    if (!closeTarget) return;
-    try {
-      await closeMutation.mutateAsync(closeTarget.positionId);
-      toast.success("Position closed successfully");
-      setCloseTarget(null);
     } catch (error) {
       toast.error(normalizeApiError(error).message);
     }
@@ -358,7 +344,6 @@ function PositionsPanelContent({ companyId, canManage, view, onViewChange }: Pro
                     {canManage ? (
                       <div className="wf-org-row-actions">
                         <button type="button" onClick={(event) => openEdit(position, event)} title="Edit"><Edit3 size={15} /></button>
-                        {position.positionStatus !== "CLOSED" ? <button type="button" onClick={() => setCloseTarget(position)} title="Close"><MoreHorizontal size={16} /></button> : null}
                       </div>
                     ) : null}
                   </td>
@@ -372,17 +357,19 @@ function PositionsPanelContent({ companyId, canManage, view, onViewChange }: Pro
       <OrganisationDialog
         open={formOpen}
         title={editing ? "Edit position headcount" : "Position details"}
-        subtitle={editing?.designationId ? "Update the approved headcount for this designation's position." : "Position details are managed by the linked designation."}
+        subtitle={editing ? "Only the approved headcount can be changed here. Status is managed by the linked designation." : "Position details are managed by the linked designation."}
         submitLabel={editing ? "Save headcount" : "Create position"}
         busy={busy}
         onClose={closeForm}
         onSubmit={submit}
       >
         <div className="wf-org-form-grid">
-          {editing?.designationId ? (
-            <OrganisationField label="Approved headcount" required error={errors.approvedHeadcount} hint={`Currently filled: ${editing.filledHeadcount}`}><TextInput type="number" min={Math.max(1, editing.filledHeadcount)} max="65535" value={form.approvedHeadcount} onChange={(e) => setField("approvedHeadcount", e.target.value)} /></OrganisationField>
+          {editing ? (
+            <>
+              <OrganisationField label="Approved headcount" required error={errors.approvedHeadcount} hint={`Currently filled: ${editing.filledHeadcount}`}><TextInput type="number" min={Math.max(1, editing.filledHeadcount)} max="65535" value={form.approvedHeadcount} onChange={(e) => setField("approvedHeadcount", e.target.value)} /></OrganisationField>
+            </>
           ) : null}
-          {!editing?.designationId ? <>
+          {!editing ? <>
           <OrganisationField label="Position code" required error={errors.positionCode} hint={form.designationId ? "Filled from the selected designation code. You can edit it if needed." : undefined}><TextInput value={form.positionCode} onChange={(e) => setField("positionCode", e.target.value)} placeholder="Select a designation to fill its code" /></OrganisationField>
           <OrganisationField label="Position title" required error={errors.positionTitle}><TextInput value={form.positionTitle} onChange={(e) => setField("positionTitle", e.target.value)} placeholder="HR Manager" /></OrganisationField>
           <OrganisationField label="Position type"><EmployeeMenuSelect className="wf-org-menu-select" value={form.positionType} placeholder="Select position type" options={[{ value: "PERMANENT", label: "Permanent" }, { value: "CONTRACT", label: "Contract" }, { value: "TEMPORARY", label: "Temporary" }, { value: "INTERNSHIP", label: "Internship" }]} onChange={(value) => setField("positionType", value)} allowClear={false} /></OrganisationField>
@@ -395,22 +382,13 @@ function PositionsPanelContent({ companyId, canManage, view, onViewChange }: Pro
           <OrganisationField label="Minimum salary"><TextInput type="number" min="0" step="0.01" value={form.minimumSalary} onChange={(e) => setField("minimumSalary", e.target.value)} /></OrganisationField>
           <OrganisationField label="Maximum salary" error={errors.maximumSalary}><TextInput type="number" min="0" step="0.01" value={form.maximumSalary} onChange={(e) => setField("maximumSalary", e.target.value)} /></OrganisationField>
           <OrganisationField label="Currency code"><TextInput value={form.currencyCode} maxLength={3} onChange={(e) => setField("currencyCode", e.target.value.toUpperCase())} /></OrganisationField>
-          <OrganisationField label="Status"><EmployeeMenuSelect className="wf-org-menu-select" value={form.positionStatus} placeholder="Select status" options={[{ value: "ACTIVE", label: "Active" }, { value: "INACTIVE", label: "Inactive" }, { value: "FROZEN", label: "Frozen" }, { value: "CLOSED", label: "Closed" }]} onChange={(value) => setField("positionStatus", value as PositionStatus)} allowClear={false} /></OrganisationField>
+          <OrganisationField label="Status"><EmployeeMenuSelect className="wf-org-menu-select" value={form.positionStatus} placeholder="Select status" options={[{ value: "ACTIVE", label: "Active" }, { value: "INACTIVE", label: "Inactive" }]} onChange={(value) => setField("positionStatus", value as PositionStatus)} allowClear={false} /></OrganisationField>
           <OrganisationField label="Effective from"><TextInput type="date" value={form.effectiveFrom} onChange={(e) => setField("effectiveFrom", e.target.value)} /></OrganisationField>
           <OrganisationField label="Effective to" error={errors.effectiveTo}><TextInput type="date" value={form.effectiveTo} onChange={(e) => setField("effectiveTo", e.target.value)} /></OrganisationField>
           </> : null}
         </div>
       </OrganisationDialog>
 
-      <OrganisationConfirmDialog
-        open={Boolean(closeTarget)}
-        title="Close position?"
-        description={`${closeTarget?.positionTitle ?? "This position"} will be closed and will no longer accept employee assignments.`}
-        confirmLabel="Close position"
-        busy={closeMutation.isPending}
-        onClose={() => setCloseTarget(null)}
-        onConfirm={() => void closePosition()}
-      />
     </section>
   );
 }

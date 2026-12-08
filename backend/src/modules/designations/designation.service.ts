@@ -757,14 +757,14 @@ export async function updateDesignation(
     if (
       error instanceof Error &&
       error.message ===
-        "DESIGNATION_HAS_POSITIONS"
+        "DESIGNATION_HAS_ACTIVE_EMPLOYEES"
     ) {
       throw new AppError({
         message:
-          "Set all positions linked to this designation to inactive before deactivating it",
+          "Employees must be unassigned from this designation's position before the designation can be made inactive",
         statusCode: 409,
         code:
-          "DESIGNATION_HAS_POSITIONS"
+          "DESIGNATION_HAS_ACTIVE_EMPLOYEES"
       });
     }
 
@@ -830,14 +830,14 @@ export async function deleteDesignation(
     if (
       error instanceof Error &&
       error.message ===
-        "DESIGNATION_HAS_POSITIONS"
+        "DESIGNATION_HAS_ASSIGNED_EMPLOYEES"
     ) {
       throw new AppError({
         message:
-          "Set all positions linked to this designation to inactive before deactivating it",
+          "Employees must be unassigned from this designation's position before it can be archived",
         statusCode: 409,
         code:
-          "DESIGNATION_HAS_POSITIONS"
+          "DESIGNATION_HAS_ASSIGNED_EMPLOYEES"
       });
     }
 

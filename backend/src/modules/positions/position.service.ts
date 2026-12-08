@@ -943,7 +943,7 @@ export async function updatePosition(
     Object.keys(input).some((field) => field !== "approvedHeadcount")
   ) {
     throw new AppError({
-      message: "Position details come from its designation. Only headcount can be changed here.",
+      message: "Position details and status come from its designation. Only headcount can be changed here.",
       statusCode: 409,
       code: "POSITION_DETAILS_MANAGED_BY_DESIGNATION",
     });

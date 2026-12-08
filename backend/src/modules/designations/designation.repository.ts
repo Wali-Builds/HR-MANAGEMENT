@@ -146,6 +146,7 @@ export async function findDesignationCodeConflict(
     WHERE company_id = ?
       AND department_id = ?
       AND designation_code = ?
+      AND deleted_at IS NULL
   `;
 
   const values: unknown[] = [
@@ -493,7 +494,7 @@ export async function createDesignationRecord(
     if (!department) throw new Error("DESIGNATION_DEPARTMENT_INACTIVE");
 
     const positionCodeConflicts = await connection.query(
-      `SELECT position_id FROM positions WHERE company_id = ? AND department_id = ? AND position_code = ? LIMIT 1 FOR UPDATE`,
+      `SELECT position_id FROM positions WHERE company_id = ? AND department_id = ? AND position_code = ? AND deleted_at IS NULL LIMIT 1 FOR UPDATE`,
       [companyId, input.departmentId, input.designationCode],
     );
     if (positionCodeConflicts.length > 0) throw new Error("DESIGNATION_POSITION_CODE_EXISTS");
@@ -528,6 +529,7 @@ export async function createDesignationRecord(
             ${designationSelectColumns}
           FROM designations
           WHERE designation_id = ?
+            AND deleted_at IS NULL
           LIMIT 1
         `,
         [designationId]
@@ -653,27 +655,37 @@ export async function updateDesignationRecord(
       const positionRows =
         await connection.query(
           `
-            SELECT COUNT(*) AS position_count
-            FROM positions
-            WHERE designation_id = ?
-              AND position_status <> 'INACTIVE'
+            SELECT COUNT(DISTINCT pa.employee_id) AS employee_count
+            FROM positions p
+            INNER JOIN position_assignments pa
+              ON pa.position_id = p.position_id
+            INNER JOIN employees e
+              ON e.employee_id = pa.employee_id
+            WHERE p.designation_id = ?
+              AND pa.is_current = 1
+              AND (
+                pa.effective_to IS NULL
+                OR pa.effective_to >= CURRENT_DATE
+              )
+              AND e.is_active = 1
+              AND e.deleted_at IS NULL
           `,
           [designationId]
         );
 
-      const positionCount = Number(
+      const employeeCount = Number(
         String(
           (
             positionRows[0] as {
-              position_count: string | number | bigint;
+              employee_count: string | number | bigint;
             }
-          ).position_count
+          ).employee_count
         )
       );
 
-      if (positionCount > 0) {
+      if (employeeCount > 0) {
         throw new Error(
-          "DESIGNATION_HAS_POSITIONS"
+          "DESIGNATION_HAS_ACTIVE_EMPLOYEES"
         );
       }
     }
@@ -837,6 +849,23 @@ export async function updateDesignationRecord(
       ],
     );
 
+    if (input.isActive !== undefined) {
+      await connection.query(
+        `
+          UPDATE positions
+          SET
+              position_status = ?,
+              effective_to = CASE
+                WHEN ? = 1 THEN NULL
+                ELSE effective_to
+              END
+          WHERE designation_id = ?
+            AND deleted_at IS NULL
+        `,
+        [input.isActive ? "ACTIVE" : "INACTIVE", input.isActive ? 1 : 0, designationId],
+      );
+    }
+
     const updatedRows =
       await connection.query(
         `
@@ -958,30 +987,52 @@ export async function softDeleteDesignationRecord(
       return false;
     }
 
-    const positionRows =
-      await connection.query(
+    const linkedPositionRows = await connection.query(
+      `
+        SELECT position_id
+        FROM positions
+        WHERE designation_id = ?
+        FOR UPDATE
+      `,
+      [designationId],
+    ) as Array<{ position_id: string | number | bigint }>;
+    const linkedPositionIds = linkedPositionRows.map((row) => String(row.position_id));
+
+    if (linkedPositionIds.length > 0) {
+      const assignmentRows = await connection.query(
         `
-          SELECT COUNT(*) AS position_count
-          FROM positions
-          WHERE designation_id = ?
-            AND position_status <> 'INACTIVE'
+          SELECT COUNT(DISTINCT employee_id) AS employee_count
+          FROM position_assignments
+          WHERE position_id IN (${linkedPositionIds.map(() => "?").join(", ")})
+            AND is_current = 1
+            AND (
+              effective_to IS NULL
+              OR effective_to >= CURRENT_DATE
+            )
         `,
-        [designationId]
+        linkedPositionIds,
+      );
+      const employeeCount = Number(
+        String(
+          (assignmentRows[0] as { employee_count: string | number | bigint }).employee_count,
+        ),
       );
 
-    const positionCount = Number(
-      String(
-        (
-          positionRows[0] as {
-            position_count: string | number | bigint;
-          }
-        ).position_count
-      )
-    );
+      if (employeeCount > 0) {
+        throw new Error("DESIGNATION_HAS_ASSIGNED_EMPLOYEES");
+      }
 
-    if (positionCount > 0) {
-      throw new Error(
-        "DESIGNATION_HAS_POSITIONS"
+      const placeholders = linkedPositionIds.map(() => "?").join(", ");
+      await connection.query(
+        `
+          UPDATE positions
+          SET
+              deleted_at = CURRENT_TIMESTAMP,
+              position_status = 'INACTIVE',
+              effective_to = COALESCE(effective_to, CURRENT_DATE)
+          WHERE position_id IN (${placeholders})
+        `,
+        linkedPositionIds,
       );
     }
 
@@ -1017,7 +1068,7 @@ export async function softDeleteDesignationRecord(
             ?,
             ?,
             'designation',
-            'designation_deleted',
+            'designation_archived',
             'designations',
             ?,
             ?,
@@ -1037,7 +1088,10 @@ export async function softDeleteDesignationRecord(
         safeJson({
           designationId,
           isActive: false,
-          deleted: true
+          archived: true,
+          companyId: designation.company_id,
+          departmentId: designation.department_id,
+          archivedPositionIds: linkedPositionIds,
         }),
 
         `/api/v1/designations/${designationId}`,
