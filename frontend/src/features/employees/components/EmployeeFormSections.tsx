@@ -175,6 +175,7 @@ export function EmployeeFormSections(props: Props) {
         <div className="emp-form-grid emp-form-grid--3">
           {/* Mark contact fields that are required by both create and profile-edit validation. */}
           <label className="emp-field"><span>Personal email {props.isHiring || !props.onlyEmploymentSections ? <b>*</b> : null}</span><input type="email" {...props.register("personalEmail")} /><FieldError message={props.errors.personalEmail?.message} /></label>
+          <label className="emp-field"><span>Official email</span><input type="email" {...props.register("officialEmail")} /><FieldError message={props.errors.officialEmail?.message} /></label>
           <label className="emp-field"><span>Mobile number {props.isHiring || !props.onlyEmploymentSections ? <b>*</b> : null}</span><input {...props.register("mobileNumber")} /><FieldError message={props.errors.mobileNumber?.message} /></label>
           <label className="emp-field"><span>Emergency number {props.isHiring || !props.onlyEmploymentSections ? <b>*</b> : null}</span><input {...props.register("alternateNumber")} /><FieldError message={props.errors.alternateNumber?.message} /></label>
           <label className="emp-field"><span>CNIC number <b>*</b></span><input {...cnicRegistration} inputMode="numeric" maxLength={15} placeholder="12345-1234567-1" onChange={(event) => { event.currentTarget.value = formatCnicInput(event.currentTarget.value); void cnicRegistration.onChange(event); }} /><FieldError message={props.errors.cnicNumber?.message} /></label>

@@ -190,7 +190,7 @@ export function EmployeeRecordPage() {
             <section className="emp-record-card">
               <header><Contact size={18} /><div><h3>Quick contact</h3><p>Primary channels and work location</p></div></header>
               <div className="emp-contact-list">
-                <span><Mail size={16} /><div><small>Official email</small><strong>{employee.officialEmail ?? "Not provided"}</strong></div></span>
+                <span><Mail size={16} /><div><small>Personal email</small><strong>{employee.personalEmail ?? "Not provided"}</strong></div></span>
                 <span><Phone size={16} /><div><small>Mobile</small><strong>{employee.mobileNumber ?? "Not provided"}</strong></div></span>
                 <span><MapPin size={16} /><div><small>Work location</small><strong>{employee.assignment.workLocation ?? "Not provided"}</strong></div></span>
               </div>
