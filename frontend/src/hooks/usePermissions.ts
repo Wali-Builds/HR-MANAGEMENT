@@ -71,6 +71,7 @@ export function usePermissions() {
       permission === "attendance.scheduling.view" ||
       permission === "attendance.scheduling.manage" ||
       permission === "biometric.manage" ||
+      permission === "leave.balance.initialize" ||
       permission.startsWith("payroll.");
 
     // edited by wali: Give linked Company Administrators workforce and employee access within their tenant.
@@ -113,6 +114,9 @@ export function usePermissions() {
         permission === "payroll.approve");
 
     const hasPermission = (permission: string): boolean => {
+      if (isDepartmentAdmin && permission === "leave.balance.initialize") {
+        return false;
+      }
       // edited by wali: Only linked Branch Admin accounts can open their own employee profile.
       if (
         isBranchAdmin &&
@@ -126,6 +130,7 @@ export function usePermissions() {
         isDepartmentAdmin &&
         branchAdminPermissions.has(permission) &&
         permission !== "branch.view" &&
+        permission !== "leave.balance.initialize" &&
         !permission.startsWith("attendance.scheduling.") &&
         permission !== "biometric.manage" &&
         (permission !== "employee.view_self" || Boolean(user?.employeeId))
@@ -182,6 +187,7 @@ export function usePermissions() {
       isCompanyAdmin:
         isTenantCompanyAdmin,
       isBranchAdmin,
+      isDepartmentAdmin,
       hasPermission,
       hasAnyPermission,
       hasAllPermissions,

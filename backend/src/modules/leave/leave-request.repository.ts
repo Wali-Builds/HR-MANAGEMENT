@@ -49,6 +49,8 @@ export interface LeaveRequestListFilters {
   // edited by wali: Limit Branch Admin request lists to assigned employee branches.
   branchIds?: string[];
   departmentIds?: string[];
+  excludeBranchAdminRequests?: boolean;
+  excludeDrafts?: boolean;
   leaveTypeId?: string;
   leavePeriodId?: string;
   requestStatus?: string;
@@ -86,12 +88,15 @@ export interface PendingLeaveApprovalListFilters {
   decision: string;
   // edited by wali: Branch Admin sees every currently actionable request in assigned branches.
   includeAllBranchPending?: boolean;
+  includeAllDepartmentPending?: boolean;
+  approvalLevel?: number;
 
   leaveTypeId?: string;
   employeeId?: string;
   // edited by wali: Limit pending approvals to assigned employee branches.
   branchIds?: string[];
   departmentIds?: string[];
+  excludeBranchAdminRequests?: boolean;
 
   dateFrom?: string;
   dateTo?: string;
@@ -473,28 +478,6 @@ interface LockedLeaveApprovalRow {
     | boolean;
 }
 
-interface ActiveUserRow {
-  user_id:
-    | string
-    | number
-    | bigint;
-
-  employee_id:
-    | string
-    | number
-    | bigint
-    | null;
-
-  username: string;
-}
-
-interface ManagerEmployeeRow {
-  employee_id:
-    | string
-    | number
-    | bigint;
-}
-
 interface HolidayMatchRow {
   holiday_id:
     | string
@@ -527,10 +510,12 @@ interface RequestValidationResult {
     LockedLeaveTypeRow;
 
   leavePeriod:
-    LockedLeavePeriodRow;
+    LockedLeavePeriodRow | null;
 
   rule:
-    ApplicableLeaveRequestRuleDatabaseRow;
+    ApplicableLeaveRequestRuleDatabaseRow | null;
+
+  policyBypass: boolean;
 
   days:
     GeneratedLeaveRequestDayRecord[];
@@ -977,6 +962,25 @@ const leaveRequestSelect = `
           e.last_name
         )
       ) AS employee_name,
+
+      CASE WHEN EXISTS (
+        SELECT 1
+        FROM users applicant
+        INNER JOIN user_roles applicant_ur ON applicant_ur.user_id = applicant.user_id
+          AND applicant_ur.company_id = applicant.company_id AND applicant_ur.is_active = 1
+          AND (applicant_ur.expires_at IS NULL OR applicant_ur.expires_at > CURRENT_TIMESTAMP)
+        INNER JOIN roles applicant_role ON applicant_role.role_id = applicant_ur.role_id AND applicant_role.is_active = 1
+        INNER JOIN role_permissions applicant_rp ON applicant_rp.role_id = applicant_role.role_id
+        INNER JOIN permissions applicant_permission ON applicant_permission.permission_id = applicant_rp.permission_id
+          AND applicant_permission.permission_code = 'BRANCH_ADMIN'
+        WHERE applicant.employee_id = lr.employee_id AND applicant.company_id = lr.company_id
+          AND applicant.is_active = 1 AND applicant.deleted_at IS NULL
+      ) OR EXISTS (
+        SELECT 1
+        FROM leave_request_approvals special_approval
+        WHERE special_approval.leave_request_id = lr.leave_request_id
+          AND special_approval.approval_level = 3
+      ) THEN 1 ELSE 0 END AS employee_is_branch_admin,
 
       lr.leave_type_id,
       lt.leave_type_code,
@@ -2055,6 +2059,38 @@ async function findApplicableLeaveRequestRule(
   ) ?? null;
 }
 
+async function hasEffectiveLeavePolicy(
+  connection: PoolConnection,
+  companyId: string,
+  employeeId: string,
+  startDate: string,
+  endDate: string
+): Promise<boolean> {
+  const rows = await connection.query(
+    `SELECT 1
+     FROM leave_policies lp
+     WHERE lp.company_id = ?
+       AND lp.is_active = 1
+       AND lp.deleted_at IS NULL
+       AND lp.effective_from <= ?
+       AND (lp.effective_to IS NULL OR lp.effective_to >= ?)
+       AND (
+         lp.is_default = 1
+         OR EXISTS (
+           SELECT 1
+           FROM employee_leave_policy_assignments elpa
+           WHERE elpa.leave_policy_id = lp.leave_policy_id
+             AND elpa.employee_id = ?
+             AND elpa.effective_from <= ?
+             AND (elpa.effective_to IS NULL OR elpa.effective_to >= ?)
+         )
+       )
+     LIMIT 1`,
+    [companyId, startDate, endDate, employeeId, startDate, endDate]
+  );
+  return rows.length > 0;
+}
+
 /*
  * =========================================================
  * Holiday and weekend resolution
@@ -2448,7 +2484,7 @@ async function generateRequestDays(
       LockedLeaveTypeRow;
 
     rule:
-      ApplicableLeaveRequestRuleDatabaseRow;
+      ApplicableLeaveRequestRuleDatabaseRow | null;
 
     startDate: string;
     endDate: string;
@@ -2774,7 +2810,7 @@ function validateEmployeeEligibility(
       EmployeeLeaveOrganizationalContextDatabaseRow;
 
     rule:
-      ApplicableLeaveRequestRuleDatabaseRow;
+      ApplicableLeaveRequestRuleDatabaseRow | null;
 
     startDate: string;
   }
@@ -2803,6 +2839,8 @@ function validateEmployeeEligibility(
       "LEAVE_BEFORE_EMPLOYEE_JOINING_DATE"
     );
   }
+
+  if (!input.rule) return;
 
   const probationEndDate =
     databaseDateOnly(
@@ -2852,9 +2890,11 @@ function validateRequestTiming(
   input: {
     startDate: string;
     rule:
-      ApplicableLeaveRequestRuleDatabaseRow;
+      ApplicableLeaveRequestRuleDatabaseRow | null;
   }
 ): void {
+  if (!input.rule) return;
+
   const today =
     currentDateOnly();
 
@@ -2921,9 +2961,19 @@ function validateRequestUnits(
       | null;
 
     rule:
-      ApplicableLeaveRequestRuleDatabaseRow;
+      ApplicableLeaveRequestRuleDatabaseRow | null;
   }
 ): void {
+  if (!input.rule) {
+    if (
+      input.requestedInputUnits !== null &&
+      Math.abs(input.requestedInputUnits - input.chargeableUnits) > 0.01
+    ) {
+      throw new Error("LEAVE_REQUESTED_UNITS_MISMATCH");
+    }
+    return;
+  }
+
   const minimumUnits =
     Number(
       input.rule.minimum_request_units
@@ -2971,9 +3021,11 @@ function validateDurationPermissions(
     endSession: string;
 
     rule:
-      ApplicableLeaveRequestRuleDatabaseRow;
+      ApplicableLeaveRequestRuleDatabaseRow | null;
   }
 ): void {
+  if (!input.rule) return;
+
   const hourly =
     input.startSession ===
       "HOURLY" ||
@@ -3207,14 +3259,6 @@ async function validateRequestConfiguration(
       input.leaveTypeId
     );
 
-  const leavePeriod =
-    await resolveOpenLeavePeriod(
-      connection,
-      input.companyId,
-      input.startDate,
-      input.endDate
-    );
-
   const rule =
     await findApplicableLeaveRequestRule(
       connection,
@@ -3225,11 +3269,36 @@ async function validateRequestConfiguration(
       input.endDate
     );
 
+  const policyBypass = !rule && !(await hasEffectiveLeavePolicy(
+    connection,
+    input.companyId,
+    input.employeeId,
+    input.startDate,
+    input.endDate
+  ));
+
   if (!rule) {
-    throw new Error(
-      "APPLICABLE_LEAVE_POLICY_RULE_NOT_FOUND"
-    );
+    if (!policyBypass) {
+      throw new Error("APPLICABLE_LEAVE_POLICY_RULE_NOT_FOUND");
+    }
   }
+
+  const leavePeriod = policyBypass
+    ? null
+    : await resolveOpenLeavePeriod(
+        connection,
+        input.companyId,
+        input.startDate,
+        input.endDate
+      );
+
+  // In policy-free mode, every calendar day is chargeable and there are no
+  // policy-specific weekend, holiday, or sandwich rules.
+  const dayGenerationRule = rule ?? ({
+    include_weekends: 1,
+    include_holidays: 1,
+    sandwich_rule_enabled: 0
+  } as ApplicableLeaveRequestRuleDatabaseRow);
 
   validateEmployeeEligibility({
     organization,
@@ -3308,7 +3377,7 @@ async function validateRequestConfiguration(
           input.leaveRequestId,
 
         leaveType,
-        rule,
+        rule: dayGenerationRule,
 
         startDate:
           input.startDate,
@@ -3403,6 +3472,7 @@ async function validateRequestConfiguration(
     leaveType,
     leavePeriod,
     rule,
+    policyBypass,
 
     days:
       generated.days,
@@ -4438,359 +4508,107 @@ async function directlyUseLeaveBalance(
  * =========================================================
  */
 
-async function findActiveUserByEmployeeId(
-  connection: PoolConnection,
-  companyId: string,
-  employeeId: string
-): Promise<ActiveUserRow | null> {
-  const rows =
-    await connection.query(
-      `
-        SELECT
-            user_id,
-            employee_id,
-            username
-
-        FROM users
-
-        WHERE employee_id = ?
-          AND company_id = ?
-          AND is_active = 1
-          AND deleted_at IS NULL
-
-        LIMIT 1
-      `,
-      [
-        employeeId,
-        companyId
-      ]
-    );
-
-  return (
-    rows[0] as
-      | ActiveUserRow
-      | undefined
-  ) ?? null;
-}
-
-async function findExplicitReportingManager(
-  connection: PoolConnection,
-  employeeId: string,
-  effectiveDate: string
-): Promise<string | null> {
-  const rows =
-    await connection.query(
-      `
-        SELECT reporting_manager_id
-
-        FROM employee_assignments
-
-        WHERE employee_id = ?
-          AND reporting_manager_id IS NOT NULL
-
-          AND effective_from <= ?
-
-          AND (
-            effective_to IS NULL
-            OR effective_to >= ?
-          )
-
-        ORDER BY
-            (
-              assignment_type =
-              'PRIMARY'
-            ) DESC,
-
-            is_current DESC,
-            effective_from DESC,
-            assignment_id DESC
-
-        LIMIT 1
-      `,
-      [
-        employeeId,
-        effectiveDate,
-        effectiveDate
-      ]
-    );
-
-  const row =
-    rows[0] as
-      | {
-          reporting_manager_id:
-            | string
-            | number
-            | bigint;
-        }
-      | undefined;
-
-  return row
-    ? String(
-        row.reporting_manager_id
-      )
-    : null;
-}
-
-async function findPositionReportingManager(
-  connection: PoolConnection,
-  companyId: string,
-  employeeId: string,
-  effectiveDate: string
-): Promise<string | null> {
-  const rows =
-    await connection.query(
-      `
-        SELECT manager_pa.employee_id
-
-        FROM position_assignments employee_pa
-
-        INNER JOIN positions employee_position
-            ON employee_position.position_id =
-               employee_pa.position_id
-
-        INNER JOIN positions manager_position
-            ON manager_position.position_id =
-               employee_position.reports_to_position_id
-
-        INNER JOIN position_assignments manager_pa
-            ON manager_pa.position_id =
-               manager_position.position_id
-
-        INNER JOIN employees manager_employee
-            ON manager_employee.employee_id =
-               manager_pa.employee_id
-
-        WHERE employee_pa.employee_id = ?
-
-          AND employee_position.company_id = ?
-          AND manager_position.company_id = ?
-
-          AND employee_pa.effective_from <= ?
-          AND (
-            employee_pa.effective_to IS NULL
-            OR employee_pa.effective_to >= ?
-          )
-
-          AND manager_pa.effective_from <= ?
-          AND (
-            manager_pa.effective_to IS NULL
-            OR manager_pa.effective_to >= ?
-          )
-
-          AND manager_employee.is_active = 1
-          AND manager_employee.deleted_at IS NULL
-
-        ORDER BY
-            employee_pa.is_current DESC,
-            manager_pa.is_current DESC,
-
-            (
-              employee_pa.assignment_type =
-              'PRIMARY'
-            ) DESC,
-
-            (
-              manager_pa.assignment_type =
-              'PRIMARY'
-            ) DESC,
-
-            employee_pa.effective_from DESC,
-            manager_pa.effective_from DESC
-
-        LIMIT 1
-      `,
-      [
-        employeeId,
-        companyId,
-        companyId,
-        effectiveDate,
-        effectiveDate,
-        effectiveDate,
-        effectiveDate
-      ]
-    );
-
-  const row =
-    rows[0] as
-      | ManagerEmployeeRow
-      | undefined;
-
-  return row
-    ? String(
-        row.employee_id
-      )
-    : null;
-}
-
 async function resolveLeaveApprovers(
   connection: PoolConnection,
   input: {
     companyId: string;
     employeeId: string;
-
-    effectiveDate: string;
-    approvalLevels: number;
+    departmentId: string | null;
+    branchId: string | null;
   }
 ): Promise<
   ResolveLeaveApprovalResult[]
 > {
-  if (
-    input.approvalLevels <= 0
-  ) {
-    return [];
+  if (!input.branchId) {
+    throw new Error("LEAVE_APPROVER_NOT_CONFIGURED");
   }
 
-  const approvals:
-    ResolveLeaveApprovalResult[] =
-      [];
-
-  const visitedEmployeeIds =
-    new Set<string>([
-      input.employeeId
-    ]);
-
-  let currentEmployeeId =
-    input.employeeId;
-
-  let attempts = 0;
-
-  while (
-    approvals.length <
-      input.approvalLevels &&
-    attempts < 25
-  ) {
-    attempts += 1;
-
-    const explicitManagerId =
-      await findExplicitReportingManager(
-        connection,
-        currentEmployeeId,
-        input.effectiveDate
-      );
-
-    let managerEmployeeId =
-      explicitManagerId;
-
-    let source:
-      | "REPORTING_MANAGER"
-      | "POSITION_HIERARCHY" =
-        "REPORTING_MANAGER";
-
-    if (!managerEmployeeId) {
-      managerEmployeeId =
-        await findPositionReportingManager(
-          connection,
-          input.companyId,
-          currentEmployeeId,
-          input.effectiveDate
-        );
-
-      source =
-        "POSITION_HIERARCHY";
-    }
-
-    if (!managerEmployeeId) {
-      break;
-    }
-
-    if (
-      visitedEmployeeIds.has(
-        managerEmployeeId
-      )
-    ) {
-      throw new Error(
-        "LEAVE_APPROVAL_HIERARCHY_CYCLE"
-      );
-    }
-
-    visitedEmployeeIds.add(
-      managerEmployeeId
-    );
-
-    const managerUser =
-      await findActiveUserByEmployeeId(
-        connection,
-        input.companyId,
-        managerEmployeeId
-      );
-
-    currentEmployeeId =
-      managerEmployeeId;
-
-    if (!managerUser) {
-      continue;
-    }
-
-    approvals.push({
-      approvalLevel:
-        approvals.length + 1,
-
-      approverUserId:
-        String(
-          managerUser.user_id
-        ),
-
-      approverEmployeeId:
-        managerEmployeeId,
-
-      source,
-
-      isFinalLevel:
-        approvals.length + 1 ===
-        input.approvalLevels
-    });
-  }
-
-  if (
-    approvals.length <
-    input.approvalLevels
-  ) {
-    // edited by wali: Add the active tenant Company Admin when the employee's manager chain is short.
-    const adminRows = await connection.query(
-      `
-        SELECT u.user_id, u.employee_id
-        FROM users u
-        INNER JOIN user_roles ur ON ur.user_id = u.user_id
-        INNER JOIN roles r ON r.role_id = ur.role_id
-        WHERE u.company_id = ?
-          AND u.is_active = 1
-          AND u.deleted_at IS NULL
-          AND ur.is_active = 1
-          AND (ur.expires_at IS NULL OR ur.expires_at > CURRENT_TIMESTAMP)
-          AND r.is_active = 1
-          AND r.role_code = 'COMPANY_ADMIN'
-          AND (r.company_id = ? OR r.company_id IS NULL)
-        ORDER BY CASE WHEN r.company_id = ? THEN 0 ELSE 1 END, ur.assigned_at DESC
-        LIMIT 1
-      `,
-      [input.companyId, input.companyId, input.companyId]
+  const findScopedAdmin = async (permissionCode: string, scopeColumn: "department_id" | "branch_id", scopeId: string) => {
+    const rows = await connection.query(
+      `SELECT u.user_id, u.employee_id
+       FROM user_roles ur
+       INNER JOIN users u ON u.user_id = ur.user_id
+       INNER JOIN roles r ON r.role_id = ur.role_id
+       INNER JOIN role_permissions rp ON rp.role_id = r.role_id
+       INNER JOIN permissions p ON p.permission_id = rp.permission_id
+       WHERE ur.company_id = ? AND ur.${scopeColumn} = ?
+         AND ur.is_active = 1 AND (ur.expires_at IS NULL OR ur.expires_at > CURRENT_TIMESTAMP)
+         AND u.company_id = ? AND u.is_active = 1 AND u.deleted_at IS NULL
+         AND r.is_active = 1 AND p.permission_code = ?
+       ORDER BY ur.assigned_at ASC, ur.user_role_id ASC
+       LIMIT 1`,
+      [input.companyId, scopeId, input.companyId, permissionCode]
     ) as Array<{ user_id: string | number | bigint; employee_id: string | number | bigint | null }>;
+    return rows[0] ?? null;
+  };
 
-    const companyAdmin = adminRows[0];
-    if (companyAdmin) {
-      const existingAdminApproval = approvals.find((approval) => approval.approverUserId === String(companyAdmin.user_id));
-      approvals.forEach((approval) => { approval.isFinalLevel = false; });
-      if (existingAdminApproval) {
-        existingAdminApproval.isFinalLevel = true;
-      } else {
-        approvals.push({
-          approvalLevel: approvals.length + 1,
-          approverUserId: String(companyAdmin.user_id),
-          approverEmployeeId: companyAdmin.employee_id === null ? null : String(companyAdmin.employee_id),
-          source: "ADMIN_FALLBACK",
-          isFinalLevel: true
-        });
-      }
-    }
+  const requesterHasScopedRole = async (permissionCode: string, scopeColumn: "department_id" | "branch_id", scopeId: string) => {
+    const rows = await connection.query(
+      `SELECT ur.user_role_id
+       FROM users requester
+       INNER JOIN user_roles ur ON ur.user_id = requester.user_id
+       INNER JOIN roles r ON r.role_id = ur.role_id
+       INNER JOIN role_permissions rp ON rp.role_id = r.role_id
+       INNER JOIN permissions p ON p.permission_id = rp.permission_id
+       WHERE requester.employee_id = ? AND requester.company_id = ?
+         AND requester.is_active = 1 AND requester.deleted_at IS NULL
+         AND ur.company_id = ? AND ur.${scopeColumn} = ?
+         AND ur.is_active = 1 AND (ur.expires_at IS NULL OR ur.expires_at > CURRENT_TIMESTAMP)
+         AND r.is_active = 1 AND p.permission_code = ?
+       LIMIT 1`,
+      [input.employeeId, input.companyId, input.companyId, scopeId, permissionCode]
+    );
+    return rows.length > 0;
+  };
 
-    if (approvals.length < input.approvalLevels && !approvals.some((approval) => approval.source === "ADMIN_FALLBACK" || approval.isFinalLevel)) {
-      throw new Error(
-        "LEAVE_APPROVER_NOT_CONFIGURED"
-      );
-    }
+  const findCompanyAdmin = async () => {
+    const rows = await connection.query(
+      `SELECT u.user_id, u.employee_id
+       FROM user_roles ur
+       INNER JOIN users u ON u.user_id = ur.user_id
+       INNER JOIN roles r ON r.role_id = ur.role_id
+       INNER JOIN role_permissions rp ON rp.role_id = r.role_id
+       INNER JOIN permissions p ON p.permission_id = rp.permission_id
+       WHERE ur.company_id = ? AND ur.is_active = 1
+         AND (ur.expires_at IS NULL OR ur.expires_at > CURRENT_TIMESTAMP)
+         AND u.company_id = ? AND u.is_active = 1 AND u.deleted_at IS NULL
+         AND (u.employee_id IS NULL OR u.employee_id <> ?)
+         AND r.is_active = 1
+         AND (p.permission_code = 'COMPANY_ADMIN' OR UPPER(r.role_code) IN ('COMPANY_ADMIN', 'COMP-ADMIN'))
+       ORDER BY ur.assigned_at ASC, ur.user_role_id ASC
+       LIMIT 1`,
+      [input.companyId, input.companyId, input.employeeId]
+    ) as Array<{ user_id: string | number | bigint; employee_id: string | number | bigint | null }>;
+    return rows[0] ?? null;
+  };
+
+  // Admins' own leave bypasses their own approval stage. Branch Admin requests go to Company Admin only.
+  if (await requesterHasScopedRole("BRANCH_ADMIN", "branch_id", input.branchId)) {
+    const companyAdmin = await findCompanyAdmin();
+    if (!companyAdmin) throw new Error("LEAVE_APPROVER_NOT_CONFIGURED");
+    return [{ approvalLevel: 3, approverUserId: String(companyAdmin.user_id), approverEmployeeId: companyAdmin.employee_id === null ? null : String(companyAdmin.employee_id), source: "COMPANY_ADMIN", isFinalLevel: true }];
   }
 
-  return approvals;
+  if (!input.departmentId) {
+    throw new Error("LEAVE_APPROVER_NOT_CONFIGURED");
+  }
+
+  const departmentAdmin = await findScopedAdmin("DEPARTMENT_ADMIN", "department_id", input.departmentId);
+  const branchAdmin = await findScopedAdmin("BRANCH_ADMIN", "branch_id", input.branchId);
+
+  if (await requesterHasScopedRole("DEPARTMENT_ADMIN", "department_id", input.departmentId)) {
+    if (!branchAdmin) throw new Error("LEAVE_APPROVER_NOT_CONFIGURED");
+    return [{ approvalLevel: 2, approverUserId: String(branchAdmin.user_id), approverEmployeeId: branchAdmin.employee_id === null ? null : String(branchAdmin.employee_id), source: "BRANCH_ADMIN", isFinalLevel: true }];
+  }
+
+  if (!departmentAdmin || !branchAdmin) {
+    throw new Error("LEAVE_APPROVER_NOT_CONFIGURED");
+  }
+
+  return [
+    { approvalLevel: 1, approverUserId: String(departmentAdmin.user_id), approverEmployeeId: departmentAdmin.employee_id === null ? null : String(departmentAdmin.employee_id), source: "DEPARTMENT_ADMIN", isFinalLevel: false },
+    { approvalLevel: 2, approverUserId: String(branchAdmin.user_id), approverEmployeeId: branchAdmin.employee_id === null ? null : String(branchAdmin.employee_id), source: "BRANCH_ADMIN", isFinalLevel: true }
+  ];
 }
 
 async function createApprovalRows(
@@ -4859,11 +4677,68 @@ async function canUserActForApprover(
 
     actingUserId: string;
     approverUserId: string;
+    leaveRequestId: string;
+    approvalLevel: number;
     // edited by wali: The caller sets this only for a Company Admin acting within their authenticated company.
     allowCompanyAdminOverride?: boolean;
   }
 ): Promise<boolean> {
-  if (input.allowCompanyAdminOverride) return true;
+  if (input.approvalLevel === 3) {
+    return Boolean(input.allowCompanyAdminOverride) || input.actingUserId === input.approverUserId;
+  }
+  if (input.allowCompanyAdminOverride && input.approvalLevel === 2) return true;
+  if (input.allowCompanyAdminOverride && input.approvalLevel === 1) {
+    const branchAdminApplicant = await connection.query(
+      `SELECT 1
+       FROM leave_requests lr
+       INNER JOIN users applicant ON applicant.employee_id = lr.employee_id
+         AND applicant.company_id = lr.company_id AND applicant.is_active = 1 AND applicant.deleted_at IS NULL
+       INNER JOIN user_roles applicant_ur ON applicant_ur.user_id = applicant.user_id
+         AND applicant_ur.company_id = lr.company_id AND applicant_ur.is_active = 1
+         AND (applicant_ur.expires_at IS NULL OR applicant_ur.expires_at > CURRENT_TIMESTAMP)
+       INNER JOIN roles applicant_role ON applicant_role.role_id = applicant_ur.role_id AND applicant_role.is_active = 1
+       INNER JOIN role_permissions applicant_rp ON applicant_rp.role_id = applicant_role.role_id
+       INNER JOIN permissions applicant_permission ON applicant_permission.permission_id = applicant_rp.permission_id
+         AND applicant_permission.permission_code = 'BRANCH_ADMIN'
+       WHERE lr.leave_request_id = ? AND lr.company_id = ?
+       LIMIT 1`,
+      [input.leaveRequestId, input.companyId]
+    );
+    if (branchAdminApplicant.length > 0) return true;
+  }
+  const permissionCode = input.approvalLevel === 1 ? "DEPARTMENT_ADMIN" : input.approvalLevel === 2 ? "BRANCH_ADMIN" : null;
+  if (permissionCode) {
+    const scopedRole = await connection.query(
+      `SELECT ur.user_role_id
+       FROM leave_requests lr
+       INNER JOIN employee_assignments ea ON ea.employee_id = lr.employee_id
+         AND ea.effective_from <= lr.start_date AND (ea.effective_to IS NULL OR ea.effective_to >= lr.start_date)
+       INNER JOIN user_roles ur ON ur.user_id = ? AND ur.company_id = lr.company_id AND ur.is_active = 1
+         AND (ur.expires_at IS NULL OR ur.expires_at > CURRENT_TIMESTAMP)
+       INNER JOIN roles r ON r.role_id = ur.role_id AND r.is_active = 1
+       INNER JOIN role_permissions rp ON rp.role_id = r.role_id
+       INNER JOIN permissions p ON p.permission_id = rp.permission_id AND p.permission_code = ?
+       WHERE lr.leave_request_id = ? AND lr.company_id = ?
+         AND ((? = 'DEPARTMENT_ADMIN' AND ur.department_id = ea.department_id)
+           OR (? = 'BRANCH_ADMIN' AND ur.branch_id = ea.branch_id))
+         AND NOT EXISTS (
+           SELECT 1
+           FROM users applicant
+           INNER JOIN user_roles applicant_ur ON applicant_ur.user_id = applicant.user_id
+             AND applicant_ur.company_id = lr.company_id AND applicant_ur.is_active = 1
+             AND (applicant_ur.expires_at IS NULL OR applicant_ur.expires_at > CURRENT_TIMESTAMP)
+           INNER JOIN roles applicant_role ON applicant_role.role_id = applicant_ur.role_id AND applicant_role.is_active = 1
+           INNER JOIN role_permissions applicant_rp ON applicant_rp.role_id = applicant_role.role_id
+           INNER JOIN permissions applicant_permission ON applicant_permission.permission_id = applicant_rp.permission_id
+             AND applicant_permission.permission_code = 'BRANCH_ADMIN'
+           WHERE applicant.employee_id = lr.employee_id AND applicant.company_id = lr.company_id
+             AND applicant.is_active = 1 AND applicant.deleted_at IS NULL
+         )
+       LIMIT 1`,
+      [input.actingUserId, permissionCode, input.leaveRequestId, input.companyId, permissionCode, permissionCode]
+    );
+    if (scopedRole.length > 0) return true;
+  }
   if (
     input.actingUserId ===
     input.approverUserId
@@ -4949,7 +4824,7 @@ async function validateAttachmentRequirement(
       LockedLeaveTypeRow;
 
     rule:
-      ApplicableLeaveRequestRuleDatabaseRow;
+      ApplicableLeaveRequestRuleDatabaseRow | null;
 
     chargeableUnits: number;
   }
@@ -4960,7 +4835,7 @@ async function validateAttachmentRequirement(
     );
 
   const threshold =
-    input.rule.attachment_required_after_units ===
+    !input.rule || input.rule.attachment_required_after_units ===
       null
       ? null
       : Number(
@@ -5054,6 +4929,29 @@ export async function listLeaveRequestRecords(
     parameters.push(...filters.departmentIds);
   }
 
+  if (filters.excludeBranchAdminRequests || filters.branchIds?.length || filters.departmentIds?.length) {
+    conditions.push(`NOT EXISTS (
+      SELECT 1
+      FROM users applicant
+      INNER JOIN user_roles applicant_ur ON applicant_ur.user_id = applicant.user_id
+        AND applicant_ur.company_id = lr.company_id AND applicant_ur.is_active = 1
+        AND (applicant_ur.expires_at IS NULL OR applicant_ur.expires_at > CURRENT_TIMESTAMP)
+      INNER JOIN roles applicant_role ON applicant_role.role_id = applicant_ur.role_id AND applicant_role.is_active = 1
+      INNER JOIN role_permissions applicant_rp ON applicant_rp.role_id = applicant_role.role_id
+      INNER JOIN permissions applicant_permission ON applicant_permission.permission_id = applicant_rp.permission_id
+        AND applicant_permission.permission_code = 'BRANCH_ADMIN'
+      WHERE applicant.employee_id = lr.employee_id AND applicant.company_id = lr.company_id
+        AND applicant.is_active = 1 AND applicant.deleted_at IS NULL
+    )`);
+    conditions.push(`NOT EXISTS (
+      SELECT 1
+      FROM leave_requests special_request
+      INNER JOIN leave_request_approvals special_approval ON special_approval.leave_request_id = special_request.leave_request_id
+      WHERE special_request.company_id = lr.company_id AND special_request.employee_id = lr.employee_id
+        AND special_approval.approval_level = 3
+    )`);
+  }
+
   if (filters.leaveTypeId) {
     conditions.push(
       "lr.leave_type_id = ?"
@@ -5072,6 +4970,11 @@ export async function listLeaveRequestRecords(
     parameters.push(
       filters.leavePeriodId
     );
+  }
+
+  // edited by wali: Keep draft records out of the submitted requests queue before pagination/counting.
+  if (filters.excludeDrafts) {
+    conditions.push("lr.request_status <> 'DRAFT'");
   }
 
   if (filters.requestStatus) {
@@ -5341,6 +5244,31 @@ export async function findLeaveRequestRecordById(
       | LeaveRequestDatabaseRow
       | undefined
   ) ?? null;
+}
+
+export async function isBranchAdminLeaveRequester(companyId: string, employeeId: string): Promise<boolean> {
+  const rows = await databasePool.query(
+    `SELECT 1
+     WHERE EXISTS (
+       SELECT 1
+       FROM users applicant
+       INNER JOIN user_roles ur ON ur.user_id = applicant.user_id
+         AND ur.company_id = applicant.company_id AND ur.is_active = 1
+         AND (ur.expires_at IS NULL OR ur.expires_at > CURRENT_TIMESTAMP)
+       INNER JOIN roles r ON r.role_id = ur.role_id AND r.is_active = 1
+       INNER JOIN role_permissions rp ON rp.role_id = r.role_id
+       INNER JOIN permissions p ON p.permission_id = rp.permission_id AND p.permission_code = 'BRANCH_ADMIN'
+       WHERE applicant.company_id = ? AND applicant.employee_id = ?
+         AND applicant.is_active = 1 AND applicant.deleted_at IS NULL
+     ) OR EXISTS (
+       SELECT 1 FROM leave_requests lr
+       INNER JOIN leave_request_approvals lrap ON lrap.leave_request_id = lr.leave_request_id
+       WHERE lr.company_id = ? AND lr.employee_id = ? AND lrap.approval_level = 3
+     )
+     LIMIT 1`,
+    [companyId, employeeId, companyId, employeeId]
+  );
+  return rows.length > 0;
 }
 
 export async function findEmployeeLeaveRequestRecordById(
@@ -5682,11 +5610,9 @@ export async function createLeaveRequestRecord(
           input.employeeId,
           input.leaveTypeId,
 
-          String(
-            validation
-              .leavePeriod
-              .leave_period_id
-          ),
+          validation.leavePeriod
+            ? String(validation.leavePeriod.leave_period_id)
+            : null,
 
           requestNumber(),
 
@@ -5804,7 +5730,9 @@ export async function updateLeaveRequestRecord(
   leaveRequestId: string,
   input: UpdateLeaveRequestRecord,
   actor: AttendanceActor,
-  metadata: RequestMetadata
+  metadata: RequestMetadata,
+  pendingApprovalEditLevel: number | null = null,
+  actingUserId = String(actor.userId)
 ): Promise<LeaveRequestDatabaseRow | null> {
   const connection =
     await databasePool.getConnection();
@@ -5832,13 +5760,25 @@ export async function updateLeaveRequestRecord(
       return null;
     }
 
-    if (
-      existing.request_status !==
-      "DRAFT"
-    ) {
+    const isPendingApprovalEdit = pendingApprovalEditLevel !== null && existing.request_status === "PENDING";
+    if (existing.request_status !== "DRAFT" && !isPendingApprovalEdit) {
       throw new Error(
         "ONLY_DRAFT_LEAVE_REQUEST_CAN_BE_UPDATED"
       );
+    }
+    if (isPendingApprovalEdit && Object.keys(input).some((key) => !["startDate", "endDate", "startSession", "endSession", "startTime", "endTime"].includes(key))) {
+      throw new Error("ONLY_LEAVE_DATES_CAN_BE_EDITED_DURING_APPROVAL");
+    }
+    if (isPendingApprovalEdit) {
+      const pendingApprovals = await connection.query(
+        `SELECT approval_level FROM leave_request_approvals
+         WHERE leave_request_id = ? AND decision = 'PENDING'
+         ORDER BY approval_level ASC LIMIT 1 FOR UPDATE`,
+        [leaveRequestId]
+      ) as Array<{ approval_level: number | string }>;
+      if (Number(pendingApprovals[0]?.approval_level) !== pendingApprovalEditLevel) {
+        throw new Error("LEAVE_REQUEST_NOT_AWAITING_APPROVAL_EDIT");
+      }
     }
 
     const existingStartDate =
@@ -5955,6 +5895,41 @@ export async function updateLeaveRequestRecord(
         }
       );
 
+    const nextPeriodId = validation.leavePeriod ? String(validation.leavePeriod.leave_period_id) : null;
+    const existingPeriodId = existing.leave_period_id === null ? null : String(existing.leave_period_id);
+    if (isPendingApprovalEdit && nextPeriodId !== existingPeriodId) {
+      throw new Error("LEAVE_APPROVAL_EDIT_CANNOT_CHANGE_PERIOD");
+    }
+
+    if (isPendingApprovalEdit && existingPeriodId !== null && validation.rule) {
+      const unitDelta = roundUnits(validation.chargeableUnits - Number(existing.requested_units));
+      if (unitDelta > 0) {
+        await reserveLeaveBalance(connection, {
+          companyId,
+          employeeId: String(existing.employee_id),
+          leaveTypeId: String(existing.leave_type_id),
+          leavePeriodId: existingPeriodId,
+          leaveRequestId,
+          units: unitDelta,
+          transactionDate: currentDateOnly(),
+          rule: validation.rule,
+          createdByUserId: actingUserId
+        });
+      } else if (unitDelta < 0) {
+        await releaseReservedLeaveBalance(connection, {
+          companyId,
+          employeeId: String(existing.employee_id),
+          leaveTypeId: String(existing.leave_type_id),
+          leavePeriodId: existingPeriodId,
+          leaveRequestId,
+          units: Math.abs(unitDelta),
+          transactionDate: currentDateOnly(),
+          remarks: "Reserved leave units released after Department Admin edited request dates",
+          createdByUserId: actingUserId
+        });
+      }
+    }
+
     const assignments: string[] =
       [];
 
@@ -5986,11 +5961,7 @@ export async function updateLeaveRequestRecord(
 
     addUpdate(
       "leave_period_id",
-      String(
-        validation
-          .leavePeriod
-          .leave_period_id
-      )
+      nextPeriodId
     );
 
     if (
@@ -6125,9 +6096,9 @@ export async function updateLeaveRequestRecord(
 
         WHERE leave_request_id = ?
           AND company_id = ?
-          AND request_status = 'DRAFT'
+          AND request_status = ?
       `,
-      parameters
+      [...parameters.slice(0, -2), leaveRequestId, companyId, isPendingApprovalEdit ? "PENDING" : "DRAFT"]
     );
 
     await replaceRequestDays(
@@ -6156,7 +6127,11 @@ export async function updateLeaveRequestRecord(
         actor,
 
         actionName:
-          "leave_request_updated",
+          isPendingApprovalEdit
+            ? (pendingApprovalEditLevel === 3 || actor.permissions.some((permission) => permission.toUpperCase() === "COMPANY_ADMIN")
+              ? "leave_request_dates_edited_by_company_admin"
+              : "leave_request_dates_edited_by_department_admin")
+            : "leave_request_updated",
 
         tableName:
           "leave_requests",
@@ -6661,54 +6636,50 @@ export async function submitLeaveRequestRecord(
       validation.days
     );
 
-    const leavePeriodId =
-      String(
-        validation
-          .leavePeriod
-          .leave_period_id
-      );
+    const leavePeriodId = validation.leavePeriod
+      ? String(validation.leavePeriod.leave_period_id)
+      : null;
 
-    const approvalRequired =
-      databaseBoolean(
-        validation
-          .leaveType
-          .requires_approval
-      ) &&
-      Number(
-        validation
-          .rule
-          .approval_levels_required
-      ) > 0;
+    const employeeOrganization = await findEmployeeOrganizationalContext(
+      connection,
+      companyId,
+      String(request.employee_id),
+      startDate
+    );
+    const adminRequesterRows = await connection.query(
+      `SELECT 1
+       FROM users requester
+       INNER JOIN user_roles ur ON ur.user_id = requester.user_id
+         AND ur.company_id = requester.company_id AND ur.is_active = 1
+         AND (ur.expires_at IS NULL OR ur.expires_at > CURRENT_TIMESTAMP)
+       INNER JOIN roles r ON r.role_id = ur.role_id AND r.is_active = 1
+       INNER JOIN role_permissions rp ON rp.role_id = r.role_id
+       INNER JOIN permissions p ON p.permission_id = rp.permission_id
+       WHERE requester.employee_id = ? AND requester.company_id = ?
+         AND requester.is_active = 1 AND requester.deleted_at IS NULL
+         AND ((p.permission_code = 'BRANCH_ADMIN' AND ur.branch_id = ?)
+           OR (p.permission_code = 'DEPARTMENT_ADMIN' AND ur.department_id = ?))
+       LIMIT 1`,
+      [String(request.employee_id), companyId, employeeOrganization?.branch_id ?? null, employeeOrganization?.department_id ?? null]
+    );
+    const approvalRequired = validation.policyBypass || adminRequesterRows.length > 0 || (
+      databaseBoolean(validation.leaveType.requires_approval) &&
+      Number(validation.rule?.approval_levels_required ?? 0) > 0
+    );
 
-    let leaveBalanceId =
-      "";
+    let leaveBalanceId: string | null = null;
 
-    let balanceTransactionId =
-      "";
+    let balanceTransactionId: string | null = null;
 
     if (approvalRequired) {
-      const approvalLevels =
-        Number(
-          validation
-            .rule
-            .approval_levels_required
-        );
-
       const approvers =
         await resolveLeaveApprovers(
           connection,
           {
             companyId,
-
-            employeeId:
-              String(
-                request.employee_id
-              ),
-
-            effectiveDate:
-              startDate,
-
-            approvalLevels
+            employeeId: String(request.employee_id),
+            departmentId: employeeOrganization?.department_id === null || !employeeOrganization ? null : String(employeeOrganization.department_id),
+            branchId: employeeOrganization?.branch_id === null || !employeeOrganization ? null : String(employeeOrganization.branch_id)
           }
         );
 
@@ -6718,8 +6689,8 @@ export async function submitLeaveRequestRecord(
         approvers
       );
 
-      const reservation =
-        await reserveLeaveBalance(
+      if (!validation.policyBypass && leavePeriodId && validation.rule) {
+        const reservation = await reserveLeaveBalance(
           connection,
           {
             companyId,
@@ -6734,7 +6705,7 @@ export async function submitLeaveRequestRecord(
                 request.leave_type_id
               ),
 
-            leavePeriodId,
+            leavePeriodId: leavePeriodId!,
 
             leaveRequestId,
 
@@ -6752,12 +6723,9 @@ export async function submitLeaveRequestRecord(
               submittedByUserId
           }
         );
-
-      leaveBalanceId =
-        reservation.leaveBalanceId;
-
-      balanceTransactionId =
-        reservation.transactionId;
+        leaveBalanceId = reservation.leaveBalanceId;
+        balanceTransactionId = reservation.transactionId;
+      }
 
       await connection.query(
         `
@@ -6805,7 +6773,7 @@ export async function submitLeaveRequestRecord(
                 request.leave_type_id
               ),
 
-            leavePeriodId,
+            leavePeriodId: leavePeriodId!,
 
             leaveRequestId,
 
@@ -6817,7 +6785,7 @@ export async function submitLeaveRequestRecord(
               currentDateOnly(),
 
             rule:
-              validation.rule,
+              validation.rule!,
 
             createdByUserId:
               submittedByUserId
@@ -6937,7 +6905,7 @@ export async function submitLeaveRequestRecord(
       approvals,
 
       reservedUnits:
-        approvalRequired
+        approvalRequired && !validation.policyBypass
           ? validation
               .chargeableUnits
           : 0,
@@ -7029,22 +6997,14 @@ export async function withdrawLeaveRequestRecord(
       );
     }
 
-    if (
-      request.leave_period_id ===
-      null
-    ) {
-      throw new Error(
-        "LEAVE_REQUEST_PERIOD_NOT_FOUND"
-      );
-    }
-
     const units =
       Number(
         request.requested_units
       );
 
-    const released =
-      await releaseReservedLeaveBalance(
+    const released = request.leave_period_id === null
+      ? null
+      : await releaseReservedLeaveBalance(
         connection,
         {
           companyId,
@@ -7182,13 +7142,13 @@ export async function withdrawLeaveRequestRecord(
       approvals,
 
       releasedUnits:
-        units,
+        released ? units : 0,
 
       leaveBalanceId:
-        released.leaveBalanceId,
+        released?.leaveBalanceId ?? null,
 
       balanceTransactionId:
-        released.transactionId
+        released?.transactionId ?? null
     };
   } catch (error) {
     if (transactionStarted) {
@@ -7264,22 +7224,9 @@ export async function cancelLeaveRequestRecord(
       request.request_status ===
       "PENDING"
     ) {
-      if (
-        request.leave_period_id ===
-        null
-      ) {
-        throw new Error(
-          "LEAVE_REQUEST_PERIOD_NOT_FOUND"
-        );
-      }
-
-      releasedUnits =
-        Number(
-          request.requested_units
-        );
-
-      const released =
-        await releaseReservedLeaveBalance(
+      if (request.leave_period_id !== null) {
+        releasedUnits = Number(request.requested_units);
+        const released = await releaseReservedLeaveBalance(
           connection,
           {
             companyId,
@@ -7315,11 +7262,10 @@ export async function cancelLeaveRequestRecord(
           }
         );
 
-      leaveBalanceId =
-        released.leaveBalanceId;
+        leaveBalanceId = released.leaveBalanceId;
 
-      balanceTransactionId =
-        released.transactionId;
+        balanceTransactionId = released.transactionId;
+      }
 
       await skipPendingApprovals(
         connection,
@@ -7467,8 +7413,28 @@ export async function listPendingLeaveApprovalRecords(
     filters.decision
   ];
 
-  if (filters.includeAllBranchPending) {
-    // edited by wali: Branch Admin inbox is branch-scoped rather than tied to an approver user ID.
+  if (filters.excludeBranchAdminRequests || filters.includeAllBranchPending || filters.includeAllDepartmentPending) {
+    // Scoped admins see actionable approvals for their assigned organization scope.
+    conditions.push(`NOT EXISTS (
+      SELECT 1
+      FROM users applicant
+      INNER JOIN user_roles applicant_ur ON applicant_ur.user_id = applicant.user_id
+        AND applicant_ur.company_id = lr.company_id AND applicant_ur.is_active = 1
+        AND (applicant_ur.expires_at IS NULL OR applicant_ur.expires_at > CURRENT_TIMESTAMP)
+      INNER JOIN roles applicant_role ON applicant_role.role_id = applicant_ur.role_id AND applicant_role.is_active = 1
+      INNER JOIN role_permissions applicant_rp ON applicant_rp.role_id = applicant_role.role_id
+      INNER JOIN permissions applicant_permission ON applicant_permission.permission_id = applicant_rp.permission_id
+        AND applicant_permission.permission_code = 'BRANCH_ADMIN'
+      WHERE applicant.employee_id = lr.employee_id AND applicant.company_id = lr.company_id
+        AND applicant.is_active = 1 AND applicant.deleted_at IS NULL
+    )`);
+    conditions.push(`NOT EXISTS (
+      SELECT 1
+      FROM leave_requests special_request
+      INNER JOIN leave_request_approvals special_approval ON special_approval.leave_request_id = special_request.leave_request_id
+      WHERE special_request.company_id = lr.company_id AND special_request.employee_id = lr.employee_id
+        AND special_approval.approval_level = 3
+    )`);
   } else if (
     filters.includeDelegated
   ) {
@@ -7512,6 +7478,11 @@ export async function listPendingLeaveApprovalRecords(
     parameters.push(
       actingUserId
     );
+  }
+
+  if (filters.approvalLevel !== undefined) {
+    conditions.push("lrap.approval_level = ?");
+    parameters.push(filters.approvalLevel);
   }
 
   conditions.push(`
@@ -7562,7 +7533,6 @@ export async function listPendingLeaveApprovalRecords(
     conditions.push(`EXISTS (SELECT 1 FROM employee_assignments ea_scope WHERE ea_scope.employee_id = e.employee_id AND ea_scope.is_current = 1 AND ea_scope.department_id IN (${filters.departmentIds.map(() => "?").join(", ")}))`);
     parameters.push(...filters.departmentIds);
   }
-
   if (filters.dateFrom) {
     conditions.push(
       "lr.end_date >= ?"
@@ -7738,6 +7708,8 @@ export async function approveLeaveRequestRecord(
           companyId,
 
           actingUserId,
+          leaveRequestId,
+          approvalLevel: Number(approval.approval_level),
 
           approverUserId:
             String(
@@ -7796,15 +7768,7 @@ export async function approveLeaveRequestRecord(
         null;
 
     if (isFinalLevel) {
-      if (
-        request.leave_period_id ===
-        null
-      ) {
-        throw new Error(
-          "LEAVE_REQUEST_PERIOD_NOT_FOUND"
-        );
-      }
-
+      if (request.leave_period_id !== null) {
       const conversion =
         await convertReservedBalanceToUsed(
           connection,
@@ -7847,6 +7811,7 @@ export async function approveLeaveRequestRecord(
       transactionIds.push(
         ...conversion.transactionIds
       );
+      }
 
       await connection.query(
         `
@@ -8059,6 +8024,8 @@ export async function rejectLeaveRequestRecord(
           companyId,
 
           actingUserId,
+          leaveRequestId,
+          approvalLevel: Number(approval.approval_level),
 
           approverUserId:
             String(
@@ -8124,17 +8091,9 @@ export async function rejectLeaveRequestRecord(
       ]
     );
 
-    if (
-      request.leave_period_id ===
-      null
-    ) {
-      throw new Error(
-        "LEAVE_REQUEST_PERIOD_NOT_FOUND"
-      );
-    }
-
-    const released =
-      await releaseReservedLeaveBalance(
+    const released = request.leave_period_id === null
+      ? null
+      : await releaseReservedLeaveBalance(
         connection,
         {
           companyId,
@@ -8291,11 +8250,9 @@ export async function rejectLeaveRequestRecord(
         true,
 
       leaveBalanceId:
-        released.leaveBalanceId,
+        released?.leaveBalanceId ?? null,
 
-      balanceTransactionIds: [
-        released.transactionId
-      ]
+      balanceTransactionIds: released ? [released.transactionId] : []
     };
   } catch (error) {
     if (transactionStarted) {

@@ -210,6 +210,60 @@ function databaseDateOnly(
   return parsed.toISOString().slice(0, 10);
 }
 
+function parseDateOnlyUtc(value: string): Date {
+  return new Date(`${value}T00:00:00.000Z`);
+}
+
+function formatDateOnlyUtc(value: Date): string {
+  return value.toISOString().slice(0, 10);
+}
+
+function addMonthsFromAnchor(anchor: string, months: number): string {
+  const source = parseDateOnlyUtc(anchor);
+  const day = source.getUTCDate();
+  const target = new Date(Date.UTC(source.getUTCFullYear(), source.getUTCMonth() + months, 1));
+  const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
+  target.setUTCDate(Math.min(day, lastDay));
+  return formatDateOnlyUtc(target);
+}
+
+function inclusiveDays(start: string, end: string): number {
+  return Math.floor((parseDateOnlyUtc(end).getTime() - parseDateOnlyUtc(start).getTime()) / 86_400_000) + 1;
+}
+
+function addDays(value: string, days: number): string {
+  const date = parseDateOnlyUtc(value);
+  date.setUTCDate(date.getUTCDate() + days);
+  return formatDateOnlyUtc(date);
+}
+
+function roundLeaveUnits(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+function accrualWindowForDate(
+  method: string,
+  effectiveDate: string,
+  periodStart: string,
+  periodEnd: string
+): { start: string; end: string } | null {
+  const monthsPerInstallment = method === "MONTHLY" ? 1
+    : method === "QUARTERLY" ? 3
+    : method === "SEMI_ANNUAL" ? 6
+    : method === "ANNUAL" ? 12
+    : 0;
+  if (!monthsPerInstallment || effectiveDate < periodStart || effectiveDate > periodEnd) return null;
+
+  let offset = 0;
+  while (addMonthsFromAnchor(periodStart, offset + monthsPerInstallment) <= effectiveDate) {
+    offset += monthsPerInstallment;
+  }
+  const start = addMonthsFromAnchor(periodStart, offset);
+  const nextStart = addMonthsFromAnchor(periodStart, offset + monthsPerInstallment);
+  const end = nextStart > periodEnd ? periodEnd : formatDateOnlyUtc(new Date(parseDateOnlyUtc(nextStart).getTime() - 86_400_000));
+  return { start, end };
+}
+
 function offsetFromPagination(
   page: number,
   pageSize: number
@@ -922,7 +976,8 @@ async function assertNoAssignmentOverlap(
   employeeId: string,
   effectiveFrom: string,
   effectiveTo: string | null,
-  excludedAssignmentId: string | null
+  excludedAssignmentId: string | null,
+  additionalExcludedAssignmentIds: string[] = []
 ): Promise<void> {
   const parameters: unknown[] = [
     employeeId,
@@ -930,15 +985,14 @@ async function assertNoAssignmentOverlap(
     effectiveFrom
   ];
 
-  let exclusionClause = "";
-
-  if (excludedAssignmentId !== null) {
-    exclusionClause = `
-      AND assignment_id <> ?
-    `;
-
-    parameters.push(excludedAssignmentId);
-  }
+  const excludedIds = [
+    ...(excludedAssignmentId === null ? [] : [excludedAssignmentId]),
+    ...additionalExcludedAssignmentIds
+  ];
+  const exclusionClause = excludedIds.length > 0
+    ? `AND assignment_id NOT IN (${excludedIds.map(() => "?").join(", ")})`
+    : "";
+  parameters.push(...excludedIds);
 
   const rows = await connection.query(
     `
@@ -990,6 +1044,47 @@ async function clearOtherCurrentAssignments(
     `,
     parameters
   );
+}
+
+async function closeCurrentAssignmentsForPolicySwitch(
+  connection: PoolConnection,
+  employeeId: string,
+  effectiveFrom: string
+): Promise<string[]> {
+  const rows = await connection.query(
+    `
+      SELECT assignment_id, effective_from
+      FROM employee_leave_policy_assignments
+      WHERE employee_id = ?
+        AND is_current = 1
+        AND effective_from <= ?
+        AND (effective_to IS NULL OR effective_to >= ?)
+      FOR UPDATE
+    `,
+    [employeeId, effectiveFrom, effectiveFrom]
+  ) as Array<{ assignment_id: string | number; effective_from: Date | string }>;
+
+  const closedAssignmentIds: string[] = [];
+  for (const row of rows) {
+    const existingStart = databaseDateOnly(row.effective_from);
+    if (!existingStart || existingStart >= effectiveFrom) {
+      if (existingStart !== effectiveFrom) {
+        throw new Error("LEAVE_POLICY_ASSIGNMENT_DATE_OVERLAP");
+      }
+    }
+
+    await connection.query(
+      `
+        UPDATE employee_leave_policy_assignments
+        SET effective_to = ?, is_current = 0
+        WHERE assignment_id = ? AND employee_id = ?
+      `,
+      [existingStart === effectiveFrom ? effectiveFrom : addDays(effectiveFrom, -1), row.assignment_id, employeeId]
+    );
+    closedAssignmentIds.push(String(row.assignment_id));
+  }
+
+  return closedAssignmentIds;
 }
 
 async function refreshCurrentAssignment(
@@ -3099,13 +3194,45 @@ export async function createEmployeeLeavePolicyAssignmentRecord(
       input.effectiveTo
     );
 
+    const today = new Date().toISOString().slice(0, 10);
+    // A new assignment replaces the current assignment from its effective date.
+    // Close the previous row first so the overlap check can still reject any
+    // unrelated or already scheduled conflicting assignment.
+    const switchedAssignmentIds = input.isCurrent
+      ? await closeCurrentAssignmentsForPolicySwitch(
+        connection,
+        input.employeeId,
+        input.effectiveFrom
+      )
+      : [];
+
     await assertNoAssignmentOverlap(
       connection,
       input.employeeId,
       input.effectiveFrom,
       input.effectiveTo,
-      null
+      null,
+      switchedAssignmentIds
     );
+
+    const periodRows = await connection.query(
+      `
+        SELECT leave_period_id, start_date, end_date
+        FROM leave_periods
+        WHERE company_id = ?
+          AND period_status = 'OPEN'
+          AND start_date <= ?
+          AND end_date >= ?
+        ORDER BY start_date DESC, leave_period_id DESC
+        LIMIT 1
+        FOR UPDATE
+      `,
+      [companyId, input.effectiveFrom, input.effectiveFrom]
+    );
+    const period = periodRows[0] as { leave_period_id: string | number; start_date: Date | string; end_date: Date | string } | undefined;
+    if (!period) {
+      throw new Error("OPEN_LEAVE_PERIOD_NOT_FOUND_FOR_POLICY_ASSIGNMENT");
+    }
 
     if (input.isCurrent) {
       await clearOtherCurrentAssignments(
@@ -3152,6 +3279,130 @@ export async function createEmployeeLeavePolicyAssignmentRecord(
     if (!created) {
       throw new Error(
         "CREATED_LEAVE_POLICY_ASSIGNMENT_NOT_FOUND"
+      );
+    }
+
+    const periodStart = databaseDateOnly(period.start_date);
+    const periodEnd = databaseDateOnly(period.end_date);
+    const employeeRows = await connection.query(
+      `SELECT joining_date, probation_end_date FROM employees WHERE employee_id = ? AND company_id = ? LIMIT 1`,
+      [input.employeeId, companyId]
+    );
+    const employeeAccrual = employeeRows[0] as { joining_date: Date | string | null; probation_end_date: Date | string | null } | undefined;
+    const joiningDate = employeeAccrual ? databaseDateOnly(employeeAccrual.joining_date) : null;
+    const probationEndDate = employeeAccrual ? databaseDateOnly(employeeAccrual.probation_end_date) : null;
+    const ruleRows = await connection.query(
+      `
+        SELECT lpr.leave_type_id, lpr.annual_entitlement_units,
+               lpr.accrual_method, lpr.accrual_units_per_period,
+               lpr.accrual_start_after_days, lpr.prorate_entitlement,
+               lpr.allow_during_probation, lpr.maximum_balance_units
+        FROM leave_policy_rules lpr
+        INNER JOIN leave_types lt ON lt.leave_type_id = lpr.leave_type_id
+        WHERE lpr.leave_policy_id = ? AND lpr.is_active = 1
+          AND lt.company_id = ? AND lt.is_active = 1 AND lt.deleted_at IS NULL
+      `,
+      [input.leavePolicyId, companyId]
+    ) as Array<{
+      leave_type_id: string | number;
+      annual_entitlement_units: string | number;
+      accrual_method: string;
+      accrual_units_per_period: string | number;
+      accrual_start_after_days: string | number;
+      prorate_entitlement: number | boolean;
+      allow_during_probation: number | boolean;
+      maximum_balance_units: string | number | null;
+    }>;
+
+    for (const rule of ruleRows) {
+      await connection.query(
+        `
+          INSERT INTO employee_leave_balances (
+              company_id, employee_id, leave_type_id, leave_period_id,
+              opening_balance, accrued_units, carried_forward_units, adjusted_units,
+              used_units, pending_units, encashed_units, expired_units,
+              available_balance, last_accrual_date, last_calculated_at
+          )
+          SELECT ?, ?, ?, ?, 0, 0, 0, 0, 0, 0, 0, 0, 0, NULL, CURRENT_TIMESTAMP
+          WHERE NOT EXISTS (
+              SELECT 1 FROM employee_leave_balances
+              WHERE employee_id = ? AND leave_type_id = ? AND leave_period_id = ?
+          )
+        `,
+        [companyId, input.employeeId, rule.leave_type_id, period.leave_period_id,
+          input.employeeId, rule.leave_type_id, period.leave_period_id]
+      );
+
+      const balanceRows = await connection.query(
+        `
+          SELECT leave_balance_id, available_balance, last_accrual_date
+          FROM employee_leave_balances
+          WHERE company_id = ? AND employee_id = ? AND leave_type_id = ? AND leave_period_id = ?
+          LIMIT 1 FOR UPDATE
+        `,
+        [companyId, input.employeeId, rule.leave_type_id, period.leave_period_id]
+      );
+      const balance = balanceRows[0] as { leave_balance_id: string | number; available_balance: string | number; last_accrual_date: Date | string | null } | undefined;
+      if (!balance || !periodStart || !periodEnd || !joiningDate || input.effectiveFrom > today || rule.accrual_method === "MANUAL") continue;
+
+      const window = accrualWindowForDate(rule.accrual_method, input.effectiveFrom, periodStart, periodEnd);
+      if (!window) continue;
+      const lastAccrualDate = databaseDateOnly(balance.last_accrual_date);
+      if (lastAccrualDate && lastAccrualDate >= window.start) continue;
+
+      const divisor = rule.accrual_method === "MONTHLY" ? 12
+        : rule.accrual_method === "QUARTERLY" ? 4
+        : rule.accrual_method === "SEMI_ANNUAL" ? 2
+        : rule.accrual_method === "ANNUAL" ? 1
+        : 0;
+      if (!divisor) continue;
+      const configuredRate = Number(rule.accrual_units_per_period);
+      const rate = roundLeaveUnits(configuredRate > 0
+        ? configuredRate
+        : Number(rule.annual_entitlement_units) / divisor);
+
+      // Use the employee's service start to prorate the current installment.
+      // The assignment effective date selects the applicable accrual window,
+      // but assigning the policy later must not shorten service-based proration.
+      const eligibilityDates = [addDays(joiningDate, Number(rule.accrual_start_after_days))];
+      if (!databaseBoolean(rule.allow_during_probation) && probationEndDate) eligibilityDates.push(addDays(probationEndDate, 1));
+      const eligibilityStart = eligibilityDates.reduce((latest, date) => date > latest ? date : latest);
+      // Assignment posts the applicable installment for this cadence window.
+      // The configured proration rule limits it for mid-window assignments.
+      const elapsedThrough = window.end;
+      if (eligibilityStart > elapsedThrough) continue;
+
+      const prorationFactor = databaseBoolean(rule.prorate_entitlement)
+        ? Math.min(1, inclusiveDays(eligibilityStart > window.start ? eligibilityStart : window.start, elapsedThrough) / inclusiveDays(window.start, window.end))
+        : 1;
+      const calculated = roundLeaveUnits(rate * prorationFactor);
+      const balanceBefore = Number(balance.available_balance);
+      const maximum = rule.maximum_balance_units === null ? null : Number(rule.maximum_balance_units);
+      const applied = roundLeaveUnits(maximum === null ? calculated : Math.min(calculated, Math.max(0, maximum - balanceBefore)));
+      if (applied <= 0) continue;
+
+      const balanceAfter = roundLeaveUnits(balanceBefore + applied);
+      await connection.query(
+        `
+          UPDATE employee_leave_balances
+          SET accrued_units = accrued_units + ?, available_balance = ?,
+              last_accrual_date = ?, last_calculated_at = CURRENT_TIMESTAMP
+          WHERE leave_balance_id = ? AND company_id = ?
+        `,
+        [applied, balanceAfter, elapsedThrough, balance.leave_balance_id, companyId]
+      );
+      await connection.query(
+        `
+          INSERT INTO leave_balance_transactions (
+              leave_balance_id, company_id, employee_id, leave_type_id, leave_period_id,
+              transaction_date, transaction_type, units_changed, balance_before, balance_after,
+              reference_type, reference_id, remarks, created_by_user_id
+          ) VALUES (?, ?, ?, ?, ?, ?, 'ACCRUAL', ?, ?, ?, 'POLICY_ASSIGNMENT', ?,
+                    'Initial policy accrual on assignment', ?)
+        `,
+        [balance.leave_balance_id, companyId, input.employeeId, rule.leave_type_id,
+          period.leave_period_id, today, applied, balanceBefore, balanceAfter,
+          assignmentId, input.assignedByUserId]
       );
     }
 

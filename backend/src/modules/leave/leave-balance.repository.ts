@@ -1175,6 +1175,183 @@ async function assertNoLeavePeriodOverlap(
   }
 }
 
+function addDateOnlyDays(value: string, days: number): string {
+  const date = new Date(`${value}T00:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function addDateOnlyYear(value: string): string {
+  const date = new Date(`${value}T00:00:00.000Z`);
+  const month = date.getUTCMonth();
+  const day = date.getUTCDate();
+  const targetYear = date.getUTCFullYear() + 1;
+  const lastDay = new Date(Date.UTC(targetYear, month + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(targetYear, month, Math.min(day, lastDay)))
+    .toISOString()
+    .slice(0, 10);
+}
+
+function annualLeavePeriodEnd(startDate: string): string {
+  return addDateOnlyDays(addDateOnlyYear(startDate), -1);
+}
+
+function isAnnualLeavePeriod(startDate: string, endDate: string): boolean {
+  return annualLeavePeriodEnd(startDate) === endDate;
+}
+
+function leaveYearPeriodDetails(startDate: string, endDate: string): {
+  periodCode: string;
+  periodName: string;
+} {
+  const startYear = Number(startDate.slice(0, 4));
+  const endYear = Number(endDate.slice(0, 4));
+  const isCalendarYear = startDate === `${startYear}-01-01` && endDate === `${startYear}-12-31`;
+  return {
+    periodCode: isCalendarYear
+      ? `LEAVE_${startYear}`
+      : `LEAVE_YEAR_${startDate.replaceAll("-", "")}`,
+    periodName: isCalendarYear
+      ? `${startYear} Annual Leave Period`
+      : `${startYear}-${endYear} Leave Year`,
+  };
+}
+
+async function ensureAnnualLeavePeriodsUsingConnection(
+  connection: PoolConnection,
+  companyId: string,
+  throughDate: string,
+  actor: AttendanceActor,
+  metadata: RequestMetadata,
+  requestMethod: string,
+  requestPath: string
+): Promise<void> {
+  const rows = await connection.query(
+    `
+      SELECT leave_period_id, period_code, period_name, start_date, end_date
+      FROM leave_periods
+      WHERE company_id = ?
+      ORDER BY end_date DESC, leave_period_id DESC
+      FOR UPDATE
+    `,
+    [companyId]
+  ) as Array<{
+    leave_period_id: string | number;
+    period_code: string;
+    period_name: string;
+    start_date: Date | string;
+    end_date: Date | string;
+  }>;
+
+  const annualPeriods: Array<{
+    row: (typeof rows)[number];
+    startDate: string;
+    endDate: string;
+  }> = [];
+  for (const row of rows) {
+    const startDate = databaseDateOnly(row.start_date);
+    const endDate = databaseDateOnly(row.end_date);
+    if (startDate && endDate && isAnnualLeavePeriod(startDate, endDate)) {
+      annualPeriods.push({ row, startDate, endDate });
+    }
+  }
+  annualPeriods.sort((left, right) => right.endDate.localeCompare(left.endDate));
+
+  let latest = annualPeriods[0];
+  if (!latest) return;
+
+  let generatedCount = 0;
+  while (latest.endDate < throughDate && generatedCount < 20) {
+    const startDate = addDateOnlyDays(latest.endDate, 1);
+    const endDate = annualLeavePeriodEnd(startDate);
+    const details = leaveYearPeriodDetails(startDate, endDate);
+
+    const codeRows = await connection.query(
+      `
+        SELECT leave_period_id
+        FROM leave_periods
+        WHERE company_id = ? AND period_code = ?
+        LIMIT 1
+        FOR UPDATE
+      `,
+      [companyId, details.periodCode]
+    );
+    if (codeRows.length > 0) return;
+
+    const overlapRows = await connection.query(
+      `
+        SELECT leave_period_id
+        FROM leave_periods
+        WHERE company_id = ?
+          AND start_date <= ?
+          AND end_date >= ?
+        LIMIT 1
+        FOR UPDATE
+      `,
+      [companyId, endDate, startDate]
+    );
+    if (overlapRows.length > 0) return;
+
+    const insert = await connection.query(
+      `
+        INSERT INTO leave_periods (
+            company_id, period_code, period_name, start_date, end_date,
+            period_status, closed_by_user_id, closed_at
+        ) VALUES (?, ?, ?, ?, ?, 'OPEN', NULL, NULL)
+      `,
+      [companyId, details.periodCode, details.periodName, startDate, endDate]
+    ) as unknown as InsertResult;
+    const periodId = String(insert.insertId);
+    const created = await selectLeavePeriodUsingConnection(connection, companyId, periodId);
+    if (!created) throw new Error("CREATED_LEAVE_PERIOD_NOT_FOUND");
+
+    await insertActivityLog(connection, {
+      companyId,
+      actor,
+      actionName: "leave_period_auto_generated",
+      tableName: "leave_periods",
+      recordId: periodId,
+      newValues: created,
+      requestMethod,
+      requestPath,
+      metadata,
+    });
+
+    latest = { row: { ...latest.row, start_date: startDate, end_date: endDate }, startDate, endDate };
+    generatedCount += 1;
+  }
+}
+
+export async function ensureAnnualLeavePeriodsRecord(
+  companyId: string,
+  throughDate: string,
+  actor: AttendanceActor,
+  metadata: RequestMetadata
+): Promise<void> {
+  const connection = await databasePool.getConnection();
+  let transactionStarted = false;
+  try {
+    await connection.beginTransaction();
+    transactionStarted = true;
+    await ensureAnnualLeavePeriodsUsingConnection(
+      connection,
+      companyId,
+      throughDate,
+      actor,
+      metadata,
+      "GET",
+      "/api/v1/leave/periods"
+    );
+    await connection.commit();
+    transactionStarted = false;
+  } catch (error) {
+    if (transactionStarted) await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
 function assertDateWithinPeriod(
   transactionDate: string,
   period: LockedLeavePeriodRow
@@ -2110,6 +2287,21 @@ export async function createLeavePeriodRecord(
         metadata
       }
     );
+
+    if (
+      input.periodStatus === "OPEN" &&
+      isAnnualLeavePeriod(input.startDate, input.endDate)
+    ) {
+      await ensureAnnualLeavePeriodsUsingConnection(
+        connection,
+        input.companyId,
+        addDateOnlyDays(input.endDate, 1),
+        actor,
+        metadata,
+        "POST",
+        "/api/v1/leave/periods"
+      );
+    }
 
     await connection.commit();
     transactionStarted = false;

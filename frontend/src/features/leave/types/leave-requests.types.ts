@@ -5,6 +5,7 @@ export interface CompanyLeaveRequest {
   employeeId: string;
   employeeCode: string;
   employeeName: string;
+  employeeIsBranchAdmin: boolean;
   leaveTypeName: string;
   leaveTypeUnitType: string;
   startDate: string;

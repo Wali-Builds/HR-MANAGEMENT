@@ -46,6 +46,7 @@ export interface LeaveRequestDatabaseRow {
   employee_id: LeaveRequestDatabaseId;
   employee_code: string;
   employee_name: string;
+  employee_is_branch_admin: number | boolean;
 
   leave_type_id: LeaveRequestDatabaseId;
   leave_type_code: string;
@@ -242,6 +243,7 @@ export interface LeaveRequestResponse {
   employeeId: string;
   employeeCode: string;
   employeeName: string;
+  employeeIsBranchAdmin: boolean;
 
   leaveTypeId: string;
   leaveTypeCode: string;
@@ -742,6 +744,9 @@ export interface ResolveLeaveApprovalResult {
   source:
     | "REPORTING_MANAGER"
     | "POSITION_HIERARCHY"
+    | "DEPARTMENT_ADMIN"
+    | "BRANCH_ADMIN"
+    | "COMPANY_ADMIN"
     | "ADMIN_FALLBACK";
 
   isFinalLevel: boolean;
@@ -1053,9 +1058,9 @@ export interface LeaveRequestSubmissionResult {
 
   reservedUnits: number;
 
-  leaveBalanceId: string;
+  leaveBalanceId: string | null;
 
-  balanceTransactionId: string;
+  balanceTransactionId: string | null;
 }
 
 /*

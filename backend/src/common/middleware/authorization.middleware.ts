@@ -85,6 +85,7 @@ const DEPARTMENT_ADMIN_PERMISSIONS = new Set(
       permission !== "attendance.scheduling.view" &&
       permission !== "attendance.scheduling.manage" &&
       permission !== "attendance.scheduling.assign" &&
+      permission !== "leave.balance.initialize" &&
       permission !== "biometric.manage"
   )
 );
@@ -163,6 +164,9 @@ function hasEffectivePermission(
   );
 
   if (isDepartmentAdmin) {
+    if (normalizedPermission === "leave.balance.initialize") {
+      return false;
+    }
     // Ending a work-mode assignment is a scoped deactivation, so Department Admins may do it for their employees.
     if (requestMethod.toUpperCase() === "DELETE" && normalizedPermission !== "attendance.work_mode.manage") {
       return false;
@@ -206,7 +210,8 @@ function hasEffectivePermission(
     normalizedPermission === "leave.request.approve" ||
     // edited by wali: Keep employee leave-balance setup restricted to the tenant Company Admin.
     normalizedPermission === "leave.balance.view" ||
-    normalizedPermission === "leave.balance.manage";
+    normalizedPermission === "leave.balance.manage" ||
+    normalizedPermission === "leave.balance.initialize";
 
   if (isCompanyAdminOnlyPermission) {
     return Boolean(
