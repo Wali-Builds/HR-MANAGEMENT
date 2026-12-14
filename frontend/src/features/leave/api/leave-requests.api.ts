@@ -26,3 +26,7 @@ export async function rejectCompanyLeaveRequest(leaveRequestId: string, leaveApp
     { comments },
   );
 }
+
+export async function editLeaveRequestDates(leaveRequestId: string, input: { startDate: string; endDate: string }): Promise<void> {
+  await apiClient.patch(`/leave/requests/${leaveRequestId}`, input);
+}

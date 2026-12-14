@@ -18,6 +18,7 @@ import {
   deleteLeaveRequestAttachmentRecord,
   findEmployeeLeaveRequestRecordById,
   findLeaveRequestRecordById,
+  isBranchAdminLeaveRequester,
   getDetailedLeaveRequestRecord,
   listEmployeeLeaveRequestRecords,
   listLeaveRequestApprovalRecords,
@@ -30,6 +31,7 @@ import {
   updateLeaveRequestRecord,
   withdrawLeaveRequestRecord
 } from "./leave-request.repository.js";
+import { ensureAnnualLeavePeriodsRecord } from "./leave-balance.repository.js";
 
 import type {
   LeaveRequestDraftInput
@@ -240,10 +242,13 @@ function getPermissions(
 
 // edited by wali: Limit the request review permission shortcut to authenticated tenant Company Admins.
 function isTenantCompanyAdmin(auth: AuthContext): boolean {
+  const hasCompanyAdminMarker =
+    auth.roleCodes.some((code) => ["COMPANY_ADMIN", "COMP-ADMIN"].includes(code.trim().toUpperCase())) ||
+    getPermissions(auth).some((permission) => permission.trim().toUpperCase() === "COMPANY_ADMIN");
   return Boolean(
     !auth.isPlatformAdmin &&
     auth.companyId &&
-    auth.roleCodes.some((code) => code.trim().toUpperCase() === "COMPANY_ADMIN")
+    hasCompanyAdminMarker
   );
 }
 
@@ -351,6 +356,7 @@ function isDepartmentAdmin(auth: AuthContext): boolean {
 
 // edited by wali: Prevent leave detail and decision endpoints from crossing assigned branches.
 function assertLeaveEmployeeBranch(auth: AuthContext, employee: AttendanceEmployeeDatabaseRow): void {
+  if (isTenantCompanyAdmin(auth)) return;
   if (isBranchAdmin(auth) && (!employee.branch_id || !auth.branchIds.includes(String(employee.branch_id)))) {
     throw new AppError({ message: "You cannot access leave records outside your assigned branch", statusCode: 403, code: "LEAVE_REQUEST_BRANCH_ACCESS_DENIED" });
   }
@@ -368,6 +374,10 @@ async function assertRequestViewAccess(
   if (isDepartmentAdmin(auth)) assertLeaveEmployeeBranch(auth, await getEmployeeOrThrow(employeeId));
   if (isOwnEmployee(auth, employeeId)) {
     return;
+  }
+
+  if (!isTenantCompanyAdmin(auth) && await isBranchAdminLeaveRequester(requireCompanyId(auth), employeeId)) {
+    throw new AppError({ message: "Only a Company Admin can view a Branch Admin's leave request", statusCode: 403, code: "LEAVE_BRANCH_ADMIN_REQUEST_RESTRICTED" });
   }
 
   if (
@@ -505,6 +515,7 @@ function mapLeaveRequest(
     employeeId: String(row.employee_id),
     employeeCode: row.employee_code,
     employeeName: row.employee_name,
+    employeeIsBranchAdmin: databaseBoolean(row.employee_is_branch_admin),
 
     leaveTypeId: String(row.leave_type_id),
     leaveTypeCode: row.leave_type_code,
@@ -1112,7 +1123,7 @@ function translateRepositoryError(
 
     LEAVE_APPROVER_NOT_CONFIGURED: {
       message:
-        "The required leave approval hierarchy is incomplete",
+        "An active approver must be assigned for this employee's leave approval route before the request can be submitted",
       statusCode: 409
     },
 
@@ -1126,6 +1137,26 @@ function translateRepositoryError(
       message:
         "Only a draft leave request can be updated",
       statusCode: 409
+    },
+
+    LEAVE_REQUEST_NOT_AWAITING_DEPARTMENT_REVIEW: {
+      message: "This request is no longer awaiting Department Admin review",
+      statusCode: 409
+    },
+
+    LEAVE_REQUEST_NOT_AWAITING_APPROVAL_EDIT: {
+      message: "This request is no longer awaiting your review",
+      statusCode: 409
+    },
+
+    ONLY_LEAVE_DATES_CAN_BE_EDITED_DURING_APPROVAL: {
+      message: "Only requested leave dates or days can be edited during Department Admin review",
+      statusCode: 403
+    },
+
+    LEAVE_APPROVAL_EDIT_CANNOT_CHANGE_PERIOD: {
+      message: "The edited leave dates must remain within the original leave period",
+      statusCode: 422
     },
 
     ONLY_DRAFT_LEAVE_REQUEST_CAN_BE_SUBMITTED: {
@@ -1292,9 +1323,12 @@ export async function listLeaveRequests(
     await listLeaveRequestRecords(
       companyId,
       {
+        excludeBranchAdminRequests: !isTenantCompanyAdmin(auth),
+        // edited by wali: The admin Requests page contains submitted requests only; drafts belong to employee self-service.
+        excludeDrafts: true,
         // edited by wali: Keep Branch Admin leave queues inside the assigned branch.
-        ...(isBranchAdmin(auth) ? { branchIds: auth.branchIds } : {}),
-        ...(isDepartmentAdmin(auth) ? { departmentIds: auth.departmentIds } : {}),
+        ...(isBranchAdmin(auth) && !isTenantCompanyAdmin(auth) ? { branchIds: auth.branchIds } : {}),
+        ...(isDepartmentAdmin(auth) && !isTenantCompanyAdmin(auth) ? { departmentIds: auth.departmentIds } : {}),
         ...(query.employeeId !== undefined
           ? { employeeId: query.employeeId }
           : {}),
@@ -1538,6 +1572,14 @@ export async function createEmployeeLeaveRequest(
   };
 
   try {
+    // Keep future annual periods available even when an employee submits without an admin opening setup.
+    await ensureAnnualLeavePeriodsRecord(
+      companyId,
+      input.endDate,
+      createActor(auth),
+      metadata
+    );
+
     const created =
       await createLeaveRequestRecord(
         record,
@@ -1685,10 +1727,35 @@ export async function updateLeaveRequest(
     });
   }
 
-  await assertRequestManageAccess(
-    auth,
-    String(existing.employee_id)
-  );
+  let approvalEditLevel: number | null = null;
+  // edited by wali: A Department Admin's own draft is employee self-service; the review-date edit path applies only to other employees' requests.
+  if (isDepartmentAdmin(auth) && !isOwnEmployee(auth, String(existing.employee_id))) {
+    assertLeaveEmployeeBranch(auth, await getEmployeeOrThrow(String(existing.employee_id)));
+    const approvals = await listLeaveRequestApprovalRecords(leaveRequestId);
+    const currentApproval = approvals.find((approval) => approval.decision === "PENDING");
+    if (existing.request_status !== "PENDING" || Number(currentApproval?.approval_level) !== 1) {
+      throw new AppError({ message: "Only requests awaiting Department Admin review can be edited", statusCode: 409, code: "LEAVE_REQUEST_NOT_AWAITING_DEPARTMENT_REVIEW" });
+    }
+    if (Object.keys(input).some((key) => !["startDate", "endDate", "startSession", "endSession", "startTime", "endTime"].includes(key))) {
+      throw new AppError({ message: "Department Admins may only edit the requested leave dates or days", statusCode: 403, code: "LEAVE_APPROVAL_EDIT_FIELDS_FORBIDDEN" });
+    }
+    approvalEditLevel = 1;
+  } else if (isTenantCompanyAdmin(auth)) {
+    const approvals = await listLeaveRequestApprovalRecords(leaveRequestId);
+    const currentApproval = approvals.find((approval) => approval.decision === "PENDING");
+    const isBranchAdminRequest = await isBranchAdminLeaveRequester(companyId, String(existing.employee_id));
+    const currentApprovalLevel = Number(currentApproval?.approval_level);
+    if (existing.request_status === "PENDING" && [1, 2, 3].includes(currentApprovalLevel) && isBranchAdminRequest) {
+      if (Object.keys(input).some((key) => !["startDate", "endDate", "startSession", "endSession", "startTime", "endTime"].includes(key))) {
+        throw new AppError({ message: "Company Admins may only edit the requested leave dates or days during review", statusCode: 403, code: "LEAVE_APPROVAL_EDIT_FIELDS_FORBIDDEN" });
+      }
+      approvalEditLevel = currentApprovalLevel;
+    } else {
+      await assertRequestManageAccess(auth, String(existing.employee_id));
+    }
+  } else {
+    await assertRequestManageAccess(auth, String(existing.employee_id));
+  }
 
   const record: UpdateLeaveRequestRecord = {
     ...(input.leaveTypeId !== undefined
@@ -1757,7 +1824,9 @@ export async function updateLeaveRequest(
         leaveRequestId,
         record,
         createActor(auth),
-        metadata
+        metadata,
+        approvalEditLevel,
+        String(auth.userId)
       );
 
     if (!updated) {
@@ -2237,11 +2306,16 @@ export async function listPendingLeaveApprovals(
         decision:
           query.decision,
 
+        excludeBranchAdminRequests: !isTenantCompanyAdmin(auth),
+
         // edited by wali: Scope pending approvals to employees in assigned branches.
-        ...(isBranchAdmin(auth) ? { branchIds: auth.branchIds } : {}),
-        ...(isDepartmentAdmin(auth) ? { departmentIds: auth.departmentIds } : {}),
+        ...(isBranchAdmin(auth) && !isTenantCompanyAdmin(auth) ? { branchIds: auth.branchIds } : {}),
+        ...(isDepartmentAdmin(auth) && !isTenantCompanyAdmin(auth) ? { departmentIds: auth.departmentIds } : {}),
         // edited by wali: Let a Branch Admin review actionable requests throughout the assigned branch.
-        ...(isBranchAdmin(auth) ? { includeAllBranchPending: true } : {}),
+        ...(isBranchAdmin(auth) && !isTenantCompanyAdmin(auth) ? { includeAllBranchPending: true } : {}),
+        ...(isDepartmentAdmin(auth) && !isTenantCompanyAdmin(auth) ? { includeAllDepartmentPending: true } : {}),
+        ...(isDepartmentAdmin(auth) && !isTenantCompanyAdmin(auth) ? { approvalLevel: 1 } : {}),
+        ...(isBranchAdmin(auth) && !isTenantCompanyAdmin(auth) ? { approvalLevel: 2 } : {}),
 
         ...(query.leaveTypeId !== undefined
           ? { leaveTypeId: query.leaveTypeId }
@@ -2353,7 +2427,7 @@ export async function approveLeaveRequest(
         input.comments ?? null,
         createActor(auth),
         metadata,
-        isTenantCompanyAdmin(auth) || isBranchAdmin(auth)
+        isTenantCompanyAdmin(auth)
       );
 
     if (!result) {
@@ -2424,7 +2498,7 @@ export async function rejectLeaveRequest(
         input.comments,
         createActor(auth),
         metadata,
-        isTenantCompanyAdmin(auth) || isBranchAdmin(auth)
+        isTenantCompanyAdmin(auth)
       );
 
     if (!result) {

@@ -23,6 +23,7 @@ import {
   createLeaveBalanceAdjustmentRecord,
   createLeavePeriodRecord,
   deleteLeavePeriodRecord,
+  ensureAnnualLeavePeriodsRecord,
   findEmployeeLeaveTypeBalanceRecord,
   findLeaveBalanceRecordById,
   findLeavePeriodRecordById,
@@ -252,6 +253,17 @@ function requiredDateTimeIso(
 
 function currentDateOnly(): string {
   return new Date()
+    .toISOString()
+    .slice(0, 10);
+}
+
+function oneYearAfterDateOnly(value: string): string {
+  const date = new Date(`${value}T00:00:00.000Z`);
+  const month = date.getUTCMonth();
+  const day = date.getUTCDate();
+  const targetYear = date.getUTCFullYear() + 1;
+  const lastDay = new Date(Date.UTC(targetYear, month + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(targetYear, month, Math.min(day, lastDay)))
     .toISOString()
     .slice(0, 10);
 }
@@ -1415,7 +1427,8 @@ function translateRepositoryError(
 
 export async function listLeavePeriods(
   query: LeavePeriodListQuery,
-  auth: AuthContext
+  auth: AuthContext,
+  metadata: RequestMetadata
 ) {
   assertLeavePeriodViewAccess(
     auth
@@ -1423,6 +1436,18 @@ export async function listLeavePeriods(
 
   const companyId =
     requireCompanyId(auth);
+
+  if (
+    hasPermission(auth, "leave.period.manage") ||
+    hasPermission(auth, "leave.manage")
+  ) {
+    await ensureAnnualLeavePeriodsRecord(
+      companyId,
+      oneYearAfterDateOnly(currentDateOnly()),
+      createActor(auth),
+      metadata
+    );
+  }
 
   const result =
     await listLeavePeriodRecords(
@@ -2255,10 +2280,9 @@ export async function initializeEmployeeLeaveBalance(
   auth: AuthContext,
   metadata: RequestMetadata
 ) {
-  // edited by wali: Branch Admin can initialize balances, without gaining adjustment or recalculation rights.
+  // edited by wali: Only Branch Admins receive the scoped initialization exception; Department Admins cannot initialize balances.
   const isBranchAdmin = auth.branchIds.length > 0 && auth.permissions.some((permission) => permission.toUpperCase() === "BRANCH_ADMIN");
-  const isDepartmentAdmin = auth.departmentIds.length > 0 && auth.permissions.some((permission) => permission.toUpperCase() === "DEPARTMENT_ADMIN");
-  if (!isBranchAdmin && !isDepartmentAdmin) assertLeaveBalanceManageAccess(auth);
+  if (!isBranchAdmin) assertLeaveBalanceManageAccess(auth);
 
   const employee =
     await getEmployeeOrThrow(

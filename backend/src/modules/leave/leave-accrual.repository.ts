@@ -1252,6 +1252,8 @@ async function findLeaveAccrualCandidates(
             e.is_active,
 
             effective_policy.leave_policy_id,
+            selected_policy.effective_from AS policy_effective_from,
+            effective_assignment.effective_from AS assignment_effective_from,
             lpr.leave_policy_rule_id,
             lpr.leave_type_id,
 
@@ -1292,6 +1294,24 @@ async function findLeaveAccrualCandidates(
             ON lpr.leave_policy_id =
                effective_policy.leave_policy_id
 
+        INNER JOIN leave_policies selected_policy
+            ON selected_policy.leave_policy_id =
+               effective_policy.leave_policy_id
+
+        LEFT JOIN employee_leave_policy_assignments effective_assignment
+            ON effective_assignment.employee_id =
+               e.employee_id
+
+           AND effective_assignment.leave_policy_id =
+               effective_policy.leave_policy_id
+
+           AND effective_assignment.effective_from <= ?
+
+           AND (
+             effective_assignment.effective_to IS NULL
+             OR effective_assignment.effective_to >= ?
+           )
+
         INNER JOIN leave_types lt
             ON lt.leave_type_id =
                lpr.leave_type_id
@@ -1324,6 +1344,8 @@ async function findLeaveAccrualCandidates(
         input.effectiveDate,
         input.effectiveDate,
         input.companyId,
+        input.effectiveDate,
+        input.effectiveDate,
         input.leavePeriodId,
         ...trailingParameters
       ]
@@ -1447,6 +1469,16 @@ function calculateAccrualCandidate(
     )
   ];
 
+  const policyEffectiveFrom = databaseDateOnly(candidate.policy_effective_from);
+  if (policyEffectiveFrom) {
+    eligibilityDates.push(policyEffectiveFrom);
+  }
+
+  const assignmentEffectiveFrom = databaseDateOnly(candidate.assignment_effective_from);
+  if (assignmentEffectiveFrom) {
+    eligibilityDates.push(assignmentEffectiveFrom);
+  }
+
   if (
     !databaseBoolean(
       candidate.allow_during_probation
@@ -1500,7 +1532,7 @@ function calculateAccrualCandidate(
   if (
     lastAccrualDate !== null &&
     lastAccrualDate >=
-      input.accrualToDate
+      input.accrualFromDate
   ) {
     return {
       status: "SKIPPED",
@@ -3142,7 +3174,7 @@ async function processSingleAccrualCandidate(
   if (
     lastAccrualDate !== null &&
     lastAccrualDate >=
-      input.accrualToDate
+      input.accrualFromDate
   ) {
     await upsertAccrualRunDetail(
       connection,

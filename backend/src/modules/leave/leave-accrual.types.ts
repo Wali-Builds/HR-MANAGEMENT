@@ -522,6 +522,16 @@ export interface LeaveAccrualCandidateDatabaseRow {
   leave_policy_id:
     LeaveAccrualDatabaseId;
 
+  policy_effective_from:
+    | Date
+    | string
+    | null;
+
+  assignment_effective_from:
+    | Date
+    | string
+    | null;
+
   leave_policy_rule_id:
     LeaveAccrualDatabaseId;
 

@@ -1,5 +1,5 @@
 // edited by wali: Keep employee Leave API types aligned to the backend request and effective-policy responses.
-import type { LeaveUnitType } from "./leave-setup.types";
+import type { LeaveType, LeaveUnitType } from "./leave-setup.types";
 
 export interface EffectiveLeaveRule {
   leavePolicyRuleId: string;
@@ -20,6 +20,7 @@ export interface EffectiveLeavePolicyResult {
   source: "EMPLOYEE_ASSIGNMENT" | "COMPANY_DEFAULT" | "NONE";
   policy: { leavePolicyId: string; policyName: string; policyCode: string } | null;
   rules: EffectiveLeaveRule[];
+  availableLeaveTypes: LeaveType[];
 }
 
 export interface EmployeeLeaveRequest {

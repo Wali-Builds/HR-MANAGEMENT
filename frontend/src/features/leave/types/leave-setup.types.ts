@@ -134,6 +134,32 @@ export interface LeavePolicyRulesResult {
   pagination: { page: number; pageSize: number; totalRecords: number; totalPages: number };
 }
 
+export interface EffectiveLeavePolicyResult {
+  employeeId: string;
+  companyId: string;
+  asOfDate: string;
+  source: "EMPLOYEE_ASSIGNMENT" | "COMPANY_DEFAULT" | "NONE";
+  assignment: {
+    assignmentId: string;
+    leavePolicyId: string;
+    policyCode: string;
+    policyName: string;
+    effectiveFrom: string;
+    effectiveTo: string | null;
+    isCurrent: boolean;
+  } | null;
+  policy: LeavePolicy | null;
+  rules: LeavePolicyRule[];
+}
+
+export interface CreateEmployeeLeavePolicyAssignmentInput {
+  leavePolicyId: string;
+  effectiveFrom: string;
+  effectiveTo?: string | null;
+  isCurrent?: boolean;
+  remarks?: string;
+}
+
 export interface SaveLeavePolicyRuleInput {
   leaveTypeId: string;
   annualEntitlementUnits: number;

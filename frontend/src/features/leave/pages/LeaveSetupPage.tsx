@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, CircleAlert, LoaderCircle, Plus, Umbrella } from "lucide-react";
+import { Check, CircleAlert, LoaderCircle, Plus, Umbrella, X } from "lucide-react";
 import { normalizeApiError } from "../../../api/api-error";
 import { EmployeeMenuSelect } from "../../employees/components/EmployeeMenuSelect";
 import {
@@ -24,111 +24,29 @@ function todayLocal(): string {
   return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
 }
 
-// edited by wali: Calculate exact January-to-December boundaries for a selected annual leave period.
-function calendarYearRange(yearValue: string): { startDate: string; endDate: string } {
-  const year = Number(yearValue);
-  if (!Number.isInteger(year) || year < 1900 || year > 9999) return { startDate: "", endDate: "" };
-  return {
-    startDate: `${year}-01-01`,
-    endDate: `${year}-12-31`,
-  };
+function addDateOnlyYear(value: string): string {
+  const date = new Date(`${value}T00:00:00.000Z`);
+  const year = date.getUTCFullYear() + 1;
+  const month = date.getUTCMonth();
+  const day = date.getUTCDate();
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(year, month, Math.min(day, lastDay))).toISOString().slice(0, 10);
 }
 
-// edited by wali: Keep quarterly periods available alongside annual periods when their dates do not overlap.
-function calendarQuarterRange(yearValue: string, quarter: number): { startDate: string; endDate: string } {
-  const year = Number(yearValue);
-  if (!Number.isInteger(year) || year < 1900 || year > 9999) return { startDate: "", endDate: "" };
-  const firstMonth = (quarter - 1) * 3;
-  const pad = (value: number) => String(value).padStart(2, "0");
-  const lastDay = new Date(year, firstMonth + 3, 0).getDate();
-  return {
-    startDate: `${year}-${pad(firstMonth + 1)}-01`,
-    endDate: `${year}-${pad(firstMonth + 3)}-${pad(lastDay)}`,
-  };
+function annualPeriodEnd(startDate: string): string {
+  const nextYear = new Date(`${addDateOnlyYear(startDate)}T00:00:00.000Z`);
+  nextYear.setUTCDate(nextYear.getUTCDate() - 1);
+  return nextYear.toISOString().slice(0, 10);
 }
 
-// added by wali: Derive the next calendar-aligned period from the latest annual or quarterly period.
-function nextPeriodInput(periods: LeavePeriod[], fallbackFrequency: "ANNUAL" | "QUARTERLY"): {
-  sourceName: string;
-  periodCode: string;
-  periodName: string;
-  startDate: string;
-  endDate: string;
-} | null {
-  const latest = [...periods].sort((left, right) => right.endDate.localeCompare(left.endDate))[0];
-  if (!latest) return null;
+function dateAfter(value: string): string {
+  const date = new Date(`${value}T00:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() + 1);
+  return date.toISOString().slice(0, 10);
+}
 
-  // added by wali: Fall back to the selected period length when older period labels do not encode their frequency.
-  const periodCode = latest.periodCode.toUpperCase();
-  const quarterCodeMatch = periodCode.match(/^LEAVE_(\d{4})_Q([1-4])$/);
-  const quarterNameMatch = latest.periodName.match(/^Q([1-4])\s+(\d{4})\b/i);
-  const annualCodeMatch = periodCode.match(/^LEAVE_(\d{4})$/);
-  const annualNameMatch = latest.periodName.match(/\b(\d{4})\s+Annual\b/i);
-  const isQuarterly = Boolean(quarterCodeMatch || quarterNameMatch);
-  const isAnnual = Boolean(annualCodeMatch || annualNameMatch);
-  const useQuarterly = isQuarterly || (!isAnnual && fallbackFrequency === "QUARTERLY");
-
-  // added by wali: Prefer the period's labeled calendar quarter/year over imperfect legacy date boundaries.
-  if (useQuarterly && (quarterCodeMatch || quarterNameMatch)) {
-    const sourceYear = Number(quarterCodeMatch?.[1] ?? quarterNameMatch?.[2]);
-    const sourceQuarter = Number(quarterCodeMatch?.[2] ?? quarterNameMatch?.[1]);
-    const nextQuarter = sourceQuarter === 4 ? 1 : sourceQuarter + 1;
-    const nextYear = sourceQuarter === 4 ? sourceYear + 1 : sourceYear;
-    const dates = calendarQuarterRange(String(nextYear), nextQuarter);
-    return {
-      sourceName: latest.periodName,
-      periodCode: `LEAVE_${nextYear}_Q${nextQuarter}`,
-      periodName: `Q${nextQuarter} ${nextYear} Leave Period`,
-      ...dates,
-    };
-  }
-
-  if (!useQuarterly && (annualCodeMatch || annualNameMatch)) {
-    const nextYear = Number(annualCodeMatch?.[1] ?? annualNameMatch?.[1]) + 1;
-    const dates = calendarYearRange(String(nextYear));
-    return {
-      sourceName: latest.periodName,
-      periodCode: `LEAVE_${nextYear}`,
-      periodName: `${nextYear} Annual Leave Period`,
-      ...dates,
-    };
-  }
-
-  const monthsPerPeriod = useQuarterly ? 3 : 12;
-  const sourceEnd = new Date(`${latest.endDate}T00:00:00Z`);
-  if (Number.isNaN(sourceEnd.getTime())) return null;
-
-  const addMonths = (date: Date, months: number) => {
-    const targetMonth = date.getUTCMonth() + months;
-    const firstOfTargetMonth = new Date(Date.UTC(date.getUTCFullYear(), targetMonth, 1));
-    const lastDayOfTargetMonth = new Date(Date.UTC(firstOfTargetMonth.getUTCFullYear(), firstOfTargetMonth.getUTCMonth() + 1, 0)).getUTCDate();
-    firstOfTargetMonth.setUTCDate(Math.min(date.getUTCDate(), lastDayOfTargetMonth));
-    return firstOfTargetMonth;
-  };
-  const nextStart = new Date(sourceEnd.getTime() + 86_400_000);
-  const nextEnd = addMonths(nextStart, monthsPerPeriod);
-  nextEnd.setUTCDate(nextEnd.getUTCDate() - 1);
-  const dateOnly = (date: Date) => date.toISOString().slice(0, 10);
-  const year = nextStart.getUTCFullYear();
-
-  if (useQuarterly) {
-    const quarter = Math.floor(nextStart.getUTCMonth() / 3) + 1;
-    return {
-      sourceName: latest.periodName,
-      periodCode: `LEAVE_${year}_Q${quarter}`,
-      periodName: `Q${quarter} ${year} Leave Period`,
-      startDate: dateOnly(nextStart),
-      endDate: dateOnly(nextEnd),
-    };
-  }
-
-  return {
-    sourceName: latest.periodName,
-    periodCode: `LEAVE_${year}`,
-    periodName: `${year} Annual Leave Period`,
-    startDate: dateOnly(nextStart),
-    endDate: dateOnly(nextEnd),
-  };
+function isAnnualPeriod(period: LeavePeriod): boolean {
+  return annualPeriodEnd(period.startDate) === period.endDate;
 }
 
 type PolicyRuleDraft = {
@@ -280,10 +198,8 @@ export function LeaveSetupPage() {
   // edited by wali: Let Company Admins set and edit when a policy expires.
   const [effectiveTo, setEffectiveTo] = useState("");
   const [editingPolicyId, setEditingPolicyId] = useState("");
-  // edited by wali: Default to an annual period while allowing quarterly periods too.
-  const [periodYear, setPeriodYear] = useState(() => todayLocal().slice(0, 4));
-  const [periodFrequency, setPeriodFrequency] = useState<"ANNUAL" | "QUARTERLY">("ANNUAL");
-  const [periodQuarter, setPeriodQuarter] = useState(() => Math.floor((Number(todayLocal().slice(5, 7)) - 1) / 3) + 1);
+  // The first leave year defines the recurring full-year boundary for this company.
+  const [periodStartDate, setPeriodStartDate] = useState(() => `${todayLocal().slice(0, 4)}-01-01`);
   const [selectedPolicyId, setSelectedPolicyId] = useState("");
   const [ruleDraft, setRuleDraft] = useState<PolicyRuleDraft>(() => newPolicyRuleDraft());
   const [editingRuleId, setEditingRuleId] = useState("");
@@ -295,18 +211,22 @@ export function LeaveSetupPage() {
   const types = typesQuery.data?.leaveTypes ?? [];
   const policies = policiesQuery.data?.leavePolicies ?? [];
   const periods = periodsQuery.data?.leavePeriods ?? [];
-  // added by wali: Prepare a one-click next period while leaving the current period open.
-  const nextPeriod = nextPeriodInput(periods, periodFrequency);
-  const nextPeriodConflict = nextPeriod
-    ? periods.find((period) => period.periodCode === nextPeriod.periodCode || (period.startDate <= nextPeriod.endDate && period.endDate >= nextPeriod.startDate))
-    : null;
-  const periodDates = periodFrequency === "ANNUAL"
-    ? calendarYearRange(periodYear)
-    : calendarQuarterRange(periodYear, periodQuarter);
+  const hasAnnualPeriod = periods.some(isAnnualPeriod);
+  const latestPeriodEnd = [...periods].sort((left, right) => right.endDate.localeCompare(left.endDate))[0]?.endDate;
+  const periodDates = {
+    startDate: periodStartDate,
+    endDate: periodStartDate ? annualPeriodEnd(periodStartDate) : "",
+  };
   const periodsOverlappingSelectedRange = periods.filter((item) =>
     periodDates.startDate && periodDates.endDate &&
     item.startDate <= periodDates.endDate && item.endDate >= periodDates.startDate,
   );
+
+  useEffect(() => {
+    if (!periodsQuery.isLoading && !hasAnnualPeriod && latestPeriodEnd && periodStartDate <= latestPeriodEnd) {
+      setPeriodStartDate(dateAfter(latestPeriodEnd));
+    }
+  }, [hasAnnualPeriod, latestPeriodEnd, periodStartDate, periodsQuery.isLoading]);
   const activeTypes = types.filter((type) => type.isActive);
   const policy = policies.find((item) => item.leavePolicyId === selectedPolicyId) ?? null;
   const rulesQuery = useQuery({
@@ -374,17 +294,19 @@ export function LeaveSetupPage() {
     onSuccess: async () => { setNotice("Entitlement status updated."); await invalidateSetup(); },
   });
   const defaultMutation = useMutation({
-    mutationFn: (item: LeavePolicy) => updateLeavePolicy(item.leavePolicyId, { isDefault: true }),
-    onSuccess: async () => {
-      setNotice("Policy applied. It is now the default for employees without an individual policy assignment.");
+    mutationFn: ({ item, isDefault }: { item: LeavePolicy; isDefault: boolean }) =>
+      updateLeavePolicy(item.leavePolicyId, { isDefault }),
+    onSuccess: async (_saved, variables) => {
+      setNotice(variables.isDefault
+        ? "Policy applied as the company default."
+        : "Company default removed. This policy will only apply through individual employee assignments.");
       await invalidateSetup();
     },
   });
   const periodMutation = useMutation({
     mutationFn: createLeavePeriod,
-    // added by wali: Reuse the existing guarded period-creation API for manual next-period generation.
     onSuccess: async (saved) => {
-      setNotice(`Created leave period: ${saved.periodName}.`);
+      setNotice(`Created ${saved.periodName}. The next leave year is generated automatically.`);
       await invalidateSetup();
     },
   });
@@ -460,17 +382,16 @@ export function LeaveSetupPage() {
     setNotice("Editing " + item.policyName + ". Save the form to apply changes.");
   };
 
-  // edited by wali: Submit the selected annual or quarterly range without changing existing periods.
+  // Create the company's first full leave year; the backend creates later years from these dates.
   const submitPeriod = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault(); setNotice("");
     const dates = periodDates;
     if (!dates.startDate || !dates.endDate) return;
-    const periodCode = periodFrequency === "ANNUAL"
-      ? `LEAVE_${periodYear}`
-      : `LEAVE_${periodYear}_Q${periodQuarter}`;
-    const periodName = periodFrequency === "ANNUAL"
-      ? `${periodYear} Annual Leave Period`
-      : `Q${periodQuarter} ${periodYear} Leave Period`;
+    const startYear = Number(dates.startDate.slice(0, 4));
+    const endYear = Number(dates.endDate.slice(0, 4));
+    const isCalendarYear = dates.startDate === `${startYear}-01-01` && dates.endDate === `${startYear}-12-31`;
+    const periodCode = isCalendarYear ? `LEAVE_${startYear}` : `LEAVE_YEAR_${dates.startDate.replaceAll("-", "")}`;
+    const periodName = isCalendarYear ? `${startYear} Annual Leave Period` : `${startYear}-${endYear} Leave Year`;
     periodMutation.mutate({
       periodCode,
       periodName,
@@ -552,9 +473,9 @@ export function LeaveSetupPage() {
         <span>3</span>
         <div><h2>Configure leave rules</h2><p>{policy ? <>Rules for <strong>{policy.policyName}</strong> ({policy.policyCode}). Add each leave type this policy covers; another policy can set different rules for the same type.</> : "Select a policy above to configure its leave type rules."}</p></div>
         {policy && (policy.isDefault
-          ? <div className="leave-setup__badge is-active">Company default</div>
+          ? <div className="leave-setup__policy-default-action"><div className="leave-setup__badge is-active">Company default</div><button className="leave-setup__button" type="button" disabled={defaultMutation.isPending} onClick={() => defaultMutation.mutate({ item: policy, isDefault: false })}><X size={16} />{defaultMutation.isPending ? "Updating..." : "Remove default"}</button><small>Employees without an individual assignment will have no default policy.</small></div>
           : <div className="leave-setup__policy-default-action">
-              <button className="leave-setup__button leave-setup__button--primary" type="button" disabled={!canApply || defaultMutation.isPending} onClick={() => defaultMutation.mutate(policy)}><Check size={16} />{defaultMutation.isPending ? "Applying..." : "Make default"}</button>
+              <button className="leave-setup__button leave-setup__button--primary" type="button" disabled={!canApply || defaultMutation.isPending} onClick={() => defaultMutation.mutate({ item: policy, isDefault: true })}><Check size={16} />{defaultMutation.isPending ? "Applying..." : "Make default"}</button>
               <small>{!hasActiveRule ? "Add an active leave rule first." : !effectiveToday ? "The policy must be active and effective today." : "Applies to employees without an individual policy assignment."}</small>
             </div>)}
       </div>
@@ -626,23 +547,18 @@ export function LeaveSetupPage() {
       </>}
     </section>
     </>}
-    {/* added by wali: Let the Company Admin create an initial period or manually generate its successor. */}
+    {/* The first full leave year establishes the recurring company leave-year dates. */}
     {configurationTab === "periods" && <section className="leave-setup__step">
-      <div className="leave-setup__step-heading leave-setup__step-heading--actions"><span>4</span><div><h2>Set up leave periods</h2><p>Create an initial annual or quarterly period, then generate the next one from the latest period. Each request must fit within one open period.</p></div>
-        <button className="leave-setup__button leave-setup__button--primary" type="button" disabled={periodMutation.isPending || !periods.length || !nextPeriod || Boolean(nextPeriodConflict)} onClick={() => { if (!nextPeriod) return; setNotice(""); periodMutation.mutate({ periodCode: nextPeriod.periodCode, periodName: nextPeriod.periodName, startDate: nextPeriod.startDate, endDate: nextPeriod.endDate }); }}><Plus size={16} />{periodMutation.isPending ? "Generating..." : "Generate next period"}</button>
-      </div>
-      {nextPeriod && <div className="leave-setup__hint">Next after <strong>{nextPeriod.sourceName}</strong>: {nextPeriod.periodName} ({nextPeriod.startDate} to {nextPeriod.endDate}). This creates an open period without closing the current one.</div>}
-      {nextPeriod && nextPeriodConflict && <div className="leave-setup__hint"><CircleAlert size={16} />A period already overlaps or uses this next period's code ({nextPeriodConflict.periodName}). No duplicate will be generated.</div>}
-      {!periods.length && <div className="leave-setup__hint"><CircleAlert size={16} />Create the first annual or quarterly period below. Then this button will generate its successor.</div>}
+      <div className="leave-setup__step-heading"><span>4</span><div><h2>Set up the company leave year</h2><p>Create the first full-year period. Future leave years will be generated from its start date automatically.</p></div></div>
+      {hasAnnualPeriod ? <div className="leave-setup__hint">The company leave-year schedule is active. The system keeps the current and next full-year periods available automatically. Accrual frequency remains configured separately for each leave type in its policy rule.</div> : <>
+        {periods.length > 0 && <div className="leave-setup__hint"><CircleAlert size={16} />Existing periods and balances are preserved. Start the new full-year schedule after the latest existing period; prior quarterly balances are not changed.</div>}
       <form className="leave-setup__form leave-setup__form--period" onSubmit={submitPeriod}>
-        <label><span>Year</span><input type="number" min="1900" max="9999" required value={periodYear} onChange={(event) => setPeriodYear(event.target.value)} /></label>
-        <label><span>Period length</span><EmployeeMenuSelect className="leave-setup__select" value={periodFrequency} placeholder="Select period length" options={[{ value: "ANNUAL", label: "Annual" }, { value: "QUARTERLY", label: "Quarterly (3 months)" }]} onChange={(value) => setPeriodFrequency(value as "ANNUAL" | "QUARTERLY")} allowClear={false} /></label>
-        {periodFrequency === "QUARTERLY" && <label><span>Quarter</span><EmployeeMenuSelect className="leave-setup__select" value={String(periodQuarter)} placeholder="Select quarter" options={[{ value: "1", label: "Q1 (Jan–Mar)" }, { value: "2", label: "Q2 (Apr–Jun)" }, { value: "3", label: "Q3 (Jul–Sep)" }, { value: "4", label: "Q4 (Oct–Dec)" }]} onChange={(value) => setPeriodQuarter(Number(value))} allowClear={false} /></label>}
-        <label><span>Starts</span><input type="date" readOnly value={periodDates.startDate} /></label>
-        <label><span>Ends</span><input type="date" readOnly value={periodDates.endDate} /></label>
-        <button className="leave-setup__button leave-setup__button--primary" type="submit" disabled={periodMutation.isPending || !periodYear || periodsOverlappingSelectedRange.length > 0}><Plus size={16} />{periodMutation.isPending ? "Creating..." : `Create ${periodFrequency === "ANNUAL" ? "annual" : "quarterly"} period`}</button>
+        <label><span>Leave year starts</span><input type="date" required value={periodStartDate} onChange={(event) => setPeriodStartDate(event.target.value)} /></label>
+        <label><span>Leave year ends</span><input type="date" readOnly value={periodDates.endDate} /></label>
+        <button className="leave-setup__button leave-setup__button--primary" type="submit" disabled={periodMutation.isPending || !periodDates.startDate || periodsOverlappingSelectedRange.length > 0}><Plus size={16} />{periodMutation.isPending ? "Creating..." : "Create first leave year"}</button>
       </form>
-      {periodsOverlappingSelectedRange.length > 0 && <div className="leave-setup__hint"><CircleAlert size={16} />These dates overlap an existing leave period ({periodsOverlappingSelectedRange.map((item) => item.periodName).join(", ")}). Existing periods and balances are kept; choose a different quarter or year.</div>}
+        {periodsOverlappingSelectedRange.length > 0 && <div className="leave-setup__hint"><CircleAlert size={16} />These dates overlap an existing leave period ({periodsOverlappingSelectedRange.map((item) => item.periodName).join(", ")}). Choose a start date after the existing period.</div>}
+      </>}
       {periodsQuery.isLoading ? <Loading label="Loading leave periods..." /> : periods.length === 0 ? <p className="leave-setup__empty">No leave periods have been created yet.</p> : <div className="leave-setup__periods">{periods.map((item) => <div className="leave-setup__period-row" key={item.leavePeriodId}><div><strong>{item.periodName}</strong><small>{item.periodCode} / {item.startDate} to {item.endDate}</small></div><span className={`leave-setup__badge ${item.isOpen ? "is-active" : "is-inactive"}`}>{item.periodStatus}</span></div>)}</div>}
     </section>}
   </main>;

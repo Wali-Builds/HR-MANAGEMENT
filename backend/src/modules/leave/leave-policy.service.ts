@@ -10,6 +10,10 @@ import {
   findAttendanceEmployeeById
 } from "../attendance/attendance.repository.js";
 
+import {
+  findEmployeeSelfProfile
+} from "../employees/employee.repository.js";
+
 import type {
   AttendanceActor,
   AttendanceEmployeeDatabaseRow,
@@ -559,6 +563,11 @@ function assertLeavePolicyAssignmentManageAccess(
     hasPermission(
       auth,
       "leave.manage"
+    ) ||
+    (
+      auth.branchIds.length > 0 &&
+      getPermissions(auth).some((permission) => permission.trim().toUpperCase() === "BRANCH_ADMIN") &&
+      hasPermission(auth, "leave.balance.initialize")
     )
   ) {
     return;
@@ -1352,6 +1361,12 @@ function translateRepositoryError(
         statusCode: 422
       },
 
+      OPEN_LEAVE_PERIOD_NOT_FOUND_FOR_POLICY_ASSIGNMENT: {
+        message:
+          "Create and open a leave period that includes the policy assignment's effective date before assigning the policy",
+        statusCode: 409
+      },
+
       INACTIVE_DEFAULT_LEAVE_POLICY: {
         message:
           "An inactive leave policy cannot be the default policy",
@@ -1887,9 +1902,10 @@ export async function listLeavePolicies(
   auth:
     AuthContext
 ) {
-  assertLeaveConfigurationViewAccess(
-    auth
-  );
+  // Branch Admins need policy options to assign configured policies to their employees.
+  if (!hasPermission(auth, "leave.balance.initialize")) {
+    assertLeaveConfigurationViewAccess(auth);
+  }
 
   const companyId =
     requireCompanyId(auth);
@@ -2325,9 +2341,7 @@ export async function listLeavePolicyRules(
   auth:
     AuthContext
 ) {
-  assertLeaveConfigurationViewAccess(
-    auth
-  );
+  assertLeaveConfigurationViewAccess(auth);
 
   const companyId =
     requireCompanyId(auth);
@@ -3277,6 +3291,17 @@ export async function createEmployeeLeavePolicyAssignment(
     employee
   );
 
+  const isBranchAdmin = getPermissions(auth).some(
+    (permission) => permission.trim().toUpperCase() === "BRANCH_ADMIN"
+  );
+  if (isBranchAdmin && (!employee.branch_id || !auth.branchIds.includes(String(employee.branch_id)))) {
+    throw new AppError({
+      message: "You can assign leave policies only to employees in your assigned branch",
+      statusCode: 403,
+      code: "LEAVE_POLICY_BRANCH_ACCESS_DENIED"
+    });
+  }
+
   assertEmployeeActive(
     employee
   );
@@ -3318,6 +3343,44 @@ export async function createEmployeeLeavePolicyAssignment(
       code:
         "LEAVE_POLICY_INACTIVE"
     });
+  }
+
+  const employeeProfile = await findEmployeeSelfProfile(employeeId, companyId);
+  if (!employeeProfile) {
+    throw new AppError({
+      message: "Employee details could not be loaded for policy eligibility",
+      statusCode: 404,
+      code: "LEAVE_POLICY_EMPLOYEE_PROFILE_NOT_FOUND"
+    });
+  }
+  const activeRules = await listEffectiveLeavePolicyRuleRecords(companyId, input.leavePolicyId, false);
+  if (activeRules.length === 0) {
+    throw new AppError({
+      message: "The selected leave policy must have at least one active leave rule before it can be assigned",
+      statusCode: 409,
+      code: "LEAVE_POLICY_HAS_NO_ACTIVE_RULES"
+    });
+  }
+  for (const rule of activeRules) {
+    const eligibleGender = rule.eligible_gender.trim().toUpperCase();
+    const employeeGender = employeeProfile.gender?.trim().toUpperCase() ?? "";
+    if (eligibleGender !== "ALL" && eligibleGender !== employeeGender) {
+      throw new AppError({
+        message: `The employee does not meet the eligibility requirements for ${rule.leave_type_name}`,
+        statusCode: 409,
+        code: "EMPLOYEE_NOT_ELIGIBLE_FOR_LEAVE_POLICY"
+      });
+    }
+    const probationEndDate = employeeProfile.probationEndDate instanceof Date
+      ? employeeProfile.probationEndDate.toISOString().slice(0, 10)
+      : employeeProfile.probationEndDate?.slice(0, 10) ?? null;
+    if (!rule.allow_during_probation && probationEndDate && input.effectiveFrom <= probationEndDate) {
+      throw new AppError({
+        message: `The employee is not eligible for ${rule.leave_type_name} during probation`,
+        statusCode: 409,
+        code: "EMPLOYEE_NOT_ELIGIBLE_FOR_LEAVE_POLICY"
+      });
+    }
   }
 
   const effectiveTo =
@@ -3637,9 +3700,9 @@ export async function getEffectiveEmployeeLeavePolicy(
     employee
   );
 
-  const isBranchAdmin =
-    auth.branchIds.length > 0 &&
-    getPermissions(auth).some((permission) => permission.trim().toUpperCase() === "BRANCH_ADMIN");
+  const isBranchAdmin = getPermissions(auth).some(
+    (permission) => permission.trim().toUpperCase() === "BRANCH_ADMIN"
+  );
   const employeeIsInAssignedBranch =
     employee.branch_id !== null &&
     auth.branchIds.includes(String(employee.branch_id));
@@ -3655,15 +3718,22 @@ export async function getEffectiveEmployeeLeavePolicy(
   assertLeavePolicyAssignmentViewAccess(
     auth,
     employeeId,
-    isBranchAdmin &&
-      employeeIsInAssignedBranch &&
-      hasPermission(auth, "leave.balance.initialize")
+    hasPermission(auth, "leave.balance.initialize") &&
+      (!isBranchAdmin || employeeIsInAssignedBranch)
   );
 
   const companyId =
     String(
       employee.company_id
     );
+
+  const availableLeaveTypesResult = await listLeaveTypeRecords(companyId, {
+    isActive: true,
+    includeInactive: false,
+    page: 1,
+    pageSize: 1000
+  });
+  const availableLeaveTypes = availableLeaveTypesResult.records.map(mapLeaveType);
 
   // edited by wali: Match the policy effective date to the employee's company timezone.
   const companyTimezone = await findCompanyTimezone(companyId);
@@ -3721,7 +3791,8 @@ export async function getEffectiveEmployeeLeavePolicy(
       rules:
         rules.map(
           mapLeavePolicyRule
-        )
+        ),
+      availableLeaveTypes
     };
   }
 
@@ -3760,7 +3831,8 @@ export async function getEffectiveEmployeeLeavePolicy(
       rules:
         rules.map(
           mapLeavePolicyRule
-        )
+        ),
+      availableLeaveTypes
     };
   }
 
@@ -3779,6 +3851,7 @@ export async function getEffectiveEmployeeLeavePolicy(
       null,
 
     rules:
-      []
+      [],
+    availableLeaveTypes
   };
 }

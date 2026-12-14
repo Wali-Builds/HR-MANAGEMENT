@@ -802,6 +802,9 @@ export interface EffectiveEmployeeLeavePolicyResponse {
 
   rules:
     LeavePolicyRuleResponse[];
+
+  availableLeaveTypes:
+    LeaveTypeResponse[];
 }
 
 /*

@@ -9,6 +9,8 @@ import type {
   LeavePeriodsResult,
   LeaveType,
   LeaveTypesResult,
+  CreateEmployeeLeavePolicyAssignmentInput,
+  EffectiveLeavePolicyResult as AssignedEffectiveLeavePolicyResult,
   SaveLeavePolicyInput,
   SaveLeavePolicyRuleInput,
   SaveLeaveTypeInput,
@@ -27,7 +29,7 @@ export async function getLeavePeriods(): Promise<LeavePeriodsResult> {
   return response.data.data;
 }
 
-// edited by wali: Create an open annual or quarterly leave period for the current company.
+// Create the first full-year leave period; the backend derives later years from its date range.
 export async function createLeavePeriod(input: {
   periodCode: string;
   periodName: string;
@@ -100,6 +102,17 @@ export async function getMyEffectiveLeavePolicy(employeeId: string): Promise<Eff
     "/employees/" + employeeId + "/effective-leave-policy",
   );
   return response.data.data;
+}
+
+export async function assignEmployeeLeavePolicy(
+  employeeId: string,
+  input: CreateEmployeeLeavePolicyAssignmentInput,
+): Promise<AssignedEffectiveLeavePolicyResult["assignment"]> {
+  const response = await apiClient.post<ApiSuccessResponse<{ assignment: NonNullable<AssignedEffectiveLeavePolicyResult["assignment"]> }>>(
+    "/employees/" + employeeId + "/leave-policy-assignments",
+    input,
+  );
+  return response.data.data.assignment;
 }
 
 // edited by wali: Fetch only the signed-in employee's own leave requests.

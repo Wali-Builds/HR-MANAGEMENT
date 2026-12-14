@@ -101,7 +101,7 @@ function getRequestMetadata(
  */
 
 export async function listLeavePeriodsController(
-  _request: Request,
+  request: Request,
   response: Response
 ): Promise<void> {
   const validated =
@@ -113,7 +113,8 @@ export async function listLeavePeriodsController(
   const result =
     await listLeavePeriods(
       validated.query,
-      getAuthContext(response)
+      getAuthContext(response),
+      getRequestMetadata(request)
     );
 
   sendSuccess(response, {

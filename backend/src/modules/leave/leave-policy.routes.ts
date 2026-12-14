@@ -266,7 +266,8 @@ leavePolicyRouter.get(
     "leave.policy.manage",
     "leave.policy.assign",
     "leave.view",
-    "leave.manage"
+    "leave.manage",
+    "leave.balance.initialize"
   ),
   validateRequest(
     listLeavePoliciesRequestSchema
@@ -366,7 +367,8 @@ employeeLeavePolicyRouter.post(
   requireAnyPermission(
     "leave.policy.assign",
     "leave.policy.manage",
-    "leave.manage"
+    "leave.manage",
+    "leave.balance.initialize"
   ),
   validateRequest(
     createEmployeeLeavePolicyAssignmentRequestSchema
