@@ -3684,6 +3684,15 @@ async function processBiometricLogsForCompany(
         }
       }
 
+      const employeeWorkMode = await findEffectiveEmployeeAttendanceWorkMode(
+        companyId,
+        employeeId,
+        attendanceDate,
+      );
+      if (employeeWorkMode) {
+        throw new Error("BIOMETRIC_DEVICE_PUNCH_NOT_ALLOWED_FOR_REMOTE_OR_SITE_EMPLOYEE");
+      }
+
       const processed =
         await processBiometricPunchRecord(
           {
@@ -4550,14 +4559,19 @@ export async function checkInAttendance(
       employeeId,
       requiredDateOnly(record.attendance_date),
     );
+    if (!assignment) {
+      throw new AppError({
+        message: "Office employees must check in using the registered office attendance device",
+        statusCode: 403,
+        code: "OFFICE_DEVICE_PUNCH_REQUIRED",
+      });
+    }
     const attendanceSource = assignment?.workMode === "REMOTE"
       ? "REMOTE"
       : assignment?.workMode === "SITE"
         ? "SITE"
         : input.attendanceSource;
-    if (assignment?.workMode === "REMOTE" || assignment?.workMode === "SITE") {
-      await assertSelfPunchInsideWindow(companyId, employeeId, record.shift_id === null ? null : String(record.shift_id), "CHECK_IN");
-    }
+    await assertSelfPunchInsideWindow(companyId, employeeId, record.shift_id === null ? null : String(record.shift_id), "CHECK_IN");
     let location = input.location ?? null;
     if (assignment?.workMode === "SITE") {
       if (input.latitude === undefined || input.latitude === null
@@ -4576,9 +4590,7 @@ export async function checkInAttendance(
       });
       location = assignment.fieldSiteName;
     }
-    if (!assignment) {
-      await assertSelfAttendanceSource(companyId, record, attendanceSource);
-    }
+    await assertSelfAttendanceSource(companyId, record, attendanceSource);
     input = { ...input, attendanceSource, location };
   }
 
@@ -4654,6 +4666,13 @@ export async function checkInSelfAttendance(
   const timeZone = await findAttendanceEmployeeTimeZone(companyId, auth.employeeId);
   const attendanceDate = dateInTimeZone(new Date().toISOString(), timeZone);
   const workModeAssignment = await findEffectiveEmployeeAttendanceWorkMode(companyId, auth.employeeId, attendanceDate);
+  if (!workModeAssignment) {
+    throw new AppError({
+      message: "Office employees must check in using the registered office attendance device",
+      statusCode: 403,
+      code: "OFFICE_DEVICE_PUNCH_REQUIRED",
+    });
+  }
   if (workModeAssignment?.workMode === "SITE") {
     if (input.latitude === undefined || input.latitude === null
       || input.longitude === undefined || input.longitude === null
@@ -4673,9 +4692,7 @@ export async function checkInSelfAttendance(
   let record = await findAttendanceRecordByEmployeeDate(companyId, auth.employeeId, attendanceDate);
   if (!record) {
     const setup = await resolveAttendanceSetup(companyId, employee, attendanceDate, {});
-    if (workModeAssignment?.workMode === "REMOTE" || workModeAssignment?.workMode === "SITE") {
-      await assertSelfPunchInsideWindow(companyId, auth.employeeId, setup.shiftId, "CHECK_IN");
-    }
+    await assertSelfPunchInsideWindow(companyId, auth.employeeId, setup.shiftId, "CHECK_IN");
     try {
       record = await createAttendanceRecordRecord({
         companyId,
@@ -4745,14 +4762,19 @@ export async function checkOutAttendance(
       employeeId,
       requiredDateOnly(record.attendance_date),
     );
+    if (!assignment) {
+      throw new AppError({
+        message: "Office employees must check out using the registered office attendance device",
+        statusCode: 403,
+        code: "OFFICE_DEVICE_PUNCH_REQUIRED",
+      });
+    }
     const attendanceSource = assignment?.workMode === "REMOTE"
       ? "REMOTE"
       : assignment?.workMode === "SITE"
         ? "SITE"
         : input.attendanceSource;
-    if (assignment?.workMode === "REMOTE" || assignment?.workMode === "SITE") {
-      await assertSelfPunchInsideWindow(companyId, employeeId, record.shift_id === null ? null : String(record.shift_id), "CHECK_OUT");
-    }
+    await assertSelfPunchInsideWindow(companyId, employeeId, record.shift_id === null ? null : String(record.shift_id), "CHECK_OUT");
     let location = input.location ?? null;
     if (assignment?.workMode === "SITE") {
       if (input.latitude === undefined || input.latitude === null
@@ -4771,9 +4793,7 @@ export async function checkOutAttendance(
       });
       location = assignment.fieldSiteName;
     }
-    if (!assignment) {
-      await assertSelfAttendanceSource(companyId, record, attendanceSource);
-    }
+    await assertSelfAttendanceSource(companyId, record, attendanceSource);
     input = { ...input, attendanceSource, location };
   }
 

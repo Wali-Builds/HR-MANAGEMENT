@@ -131,6 +131,13 @@ export function AttendanceFieldConfiguration({ section }: { section: "remote" | 
     };
     try {
       await assignWorkMode.mutateAsync({ employeeId: targetEmployeeId, input });
+      if (mode === "REMOTE") {
+        setRemoteEmployeeId("");
+        setRemoteAssignment({ effectiveFrom: localDate(), effectiveTo: "" });
+      } else {
+        setSiteEmployeeId("");
+        setSiteAssignment({ fieldSiteId: "", effectiveFrom: localDate(), effectiveTo: "" });
+      }
       toast.success(mode === "REMOTE" ? "Remote attendance assigned." : "Field site assigned to employee.");
     } catch (error) { toast.error(normalizeApiError(error).message); }
   }

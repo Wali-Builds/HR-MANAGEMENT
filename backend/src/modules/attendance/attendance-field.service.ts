@@ -271,6 +271,7 @@ export async function getSelfAttendanceWorkMode(auth: AuthContext) {
   const parts = Object.fromEntries(dateParts.filter((part) => part.type !== "literal").map((part) => [part.type, part.value]));
   const attendanceDate = `${parts.year}-${parts.month}-${parts.day}`;
   const assignment = await findEffectiveEmployeeAttendanceWorkMode(companyId, auth.employeeId, attendanceDate);
+  // Employees without a dated Remote or Site override use the company-wide Office default.
   if (!assignment) return { assignment: null };
 
   const shiftAssignment = await findEffectiveEmployeeShiftAssignmentRecord(companyId, auth.employeeId, attendanceDate);
