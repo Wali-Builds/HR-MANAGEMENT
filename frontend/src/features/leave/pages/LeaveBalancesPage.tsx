@@ -10,7 +10,7 @@ import { getCompanyLeaveBalances } from "../api/leave-balance.api";
 import type { CompanyLeaveBalance } from "../types/leave-balance.types";
 import { createAndProcessLeaveAccrual, previewLeaveAccrual, type LeaveAccrualMethod, type LeaveAccrualPreview, type LeaveAccrualPreviewInput } from "../api/leave-accrual.api";
 import { assignEmployeeLeavePolicy, getLeavePeriods, getLeavePolicies, getLeaveTypes, getMyEffectiveLeavePolicy } from "../api/leave-setup.api";
-import type { EffectiveLeavePolicyResult } from "../types/leave-setup.types";
+import type { EffectiveLeavePolicyResult } from "../types/employee-leave.types";
 import "../leave-setup.css";
 
 const PAGE_SIZE = 100;

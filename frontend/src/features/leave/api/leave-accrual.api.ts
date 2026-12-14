@@ -20,6 +20,7 @@ export interface LeaveAccrualPreview {
     employeeId: string;
     employeeCode: string;
     employeeName: string;
+    leaveTypeId: string;
     leaveTypeName: string;
     annualEntitlementUnits: number;
     accrualRateUnits: number;
