@@ -2484,7 +2484,7 @@ async function generateRequestDays(
       LockedLeaveTypeRow;
 
     rule:
-      ApplicableLeaveRequestRuleDatabaseRow | null;
+      ApplicableLeaveRequestRuleDatabaseRow;
 
     startDate: string;
     endDate: string;

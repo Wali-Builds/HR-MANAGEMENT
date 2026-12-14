@@ -18,6 +18,15 @@ export interface EffectiveLeavePolicyResult {
   companyId: string;
   asOfDate: string;
   source: "EMPLOYEE_ASSIGNMENT" | "COMPANY_DEFAULT" | "NONE";
+  assignment: {
+    assignmentId: string;
+    leavePolicyId: string;
+    policyCode: string;
+    policyName: string;
+    effectiveFrom: string;
+    effectiveTo: string | null;
+    isCurrent: boolean;
+  } | null;
   policy: { leavePolicyId: string; policyName: string; policyCode: string } | null;
   rules: EffectiveLeaveRule[];
   availableLeaveTypes: LeaveType[];
