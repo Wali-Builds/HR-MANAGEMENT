@@ -891,6 +891,10 @@
   gap: 24px;
 }
 
+.ws-launcher__body--employee {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .ws-launcher__apps,
 .ws-quick-panel,
 .ws-roadmap-panel {

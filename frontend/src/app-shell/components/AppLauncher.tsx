@@ -23,6 +23,7 @@ export function AppLauncher() {
   );
   const plannedModules = modules.filter((module) => !module.available);
   const employeeModule = availableModules.find((module) => module.id === "employees");
+  const isEmployeeLogin = Boolean(user?.employeeId) && !user?.isPlatformAdmin && !user?.roleCodes.some((role) => ["COMPANY_ADMIN", "BRANCH_ADMIN", "DEPARTMENT_ADMIN"].includes(role));
 
   const roleLabel = user?.isPlatformAdmin
     ? "Platform administrator"
@@ -104,7 +105,7 @@ export function AppLauncher() {
         </div>
       </div>
 
-      <div className="ws-launcher__body">
+      <div className={`ws-launcher__body${isEmployeeLogin ? " ws-launcher__body--employee" : ""}`}>
         <section className="ws-launcher__apps">
           <header className="ws-section-heading">
             <div>
@@ -146,7 +147,7 @@ export function AppLauncher() {
           </div>
         </section>
 
-        <aside className="ws-launcher__side">
+        {!isEmployeeLogin && <aside className="ws-launcher__side">
           <section className="ws-quick-panel">
             <header>
               <span className="ws-kicker">Quick start</span>
@@ -204,7 +205,7 @@ export function AppLauncher() {
               })}
             </div>
           </section>
-        </aside>
+        </aside>}
       </div>
     </section>
   );
