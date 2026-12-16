@@ -25,6 +25,7 @@ import { useOrganisationDialogAnimation } from "../../organisation/components/Or
 const CATEGORY_OPTIONS = [
   "IDENTITY",
   "CONTRACT",
+  "JOINING REPORT",
   "EDUCATION",
   "EXPERIENCE",
   "CERTIFICATE",
@@ -138,7 +139,22 @@ function MetadataFields({ values, onChange }: MetadataFieldsProps) {
           placeholder="e.g. National identity card"
         />
       </label>
-
+      <label className="doc-field">
+        <span>Document number</span>
+        <input
+          value={values.documentNumber}
+          onChange={(event) => onChange({ ...values, documentNumber: event.target.value })}
+          placeholder="Enter document number"
+        />
+      </label>
+      <label className="doc-field">
+        <span>Issue date</span>
+        <input type="date" value={values.issueDate} onChange={(event) => onChange({ ...values, issueDate: event.target.value })} />
+      </label>
+      <label className="doc-field">
+        <span>Expiry date</span>
+        <input type="date" value={values.expiryDate} onChange={(event) => onChange({ ...values, expiryDate: event.target.value })} />
+      </label>
     </div>
   );
 }

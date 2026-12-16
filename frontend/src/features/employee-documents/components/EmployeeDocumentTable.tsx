@@ -33,6 +33,7 @@ function formatCategory(value: string): string {
     .join(" ");
 }
 
+/* Kept for reference in case the size display is needed again.
 function formatBytes(value: string | null): string {
   if (!value) return "—";
   const bytes = Number(value);
@@ -40,6 +41,19 @@ function formatBytes(value: string | null): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+}
+*/
+
+function hasExpired(expiryDate: string | null): boolean {
+  if (!expiryDate) return false;
+  const today = new Date();
+  const todayDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  return expiryDate.slice(0, 10) < todayDate;
+}
+
+function formatExpiryDate(expiryDate: string): string {
+  const [year, month, day] = expiryDate.slice(0, 10).split("-");
+  return `${day}/${month}/${year}`;
 }
 
 function DocumentIcon({ mimeType }: { mimeType: string | null }) {
@@ -67,7 +81,6 @@ export function EmployeeDocumentTable({
           <tr>
             <th>Document</th>
             <th>Category</th>
-            <th>Size</th>
             <th>Uploaded by</th>
             <th aria-label="Actions" />
           </tr>
@@ -81,8 +94,12 @@ export function EmployeeDocumentTable({
                     <DocumentIcon mimeType={document.mimeType} />
                   </span>
                   <div>
-                    <strong>{document.documentTitle ?? document.originalFilename}</strong>
+                    <div className="doc-title-line">
+                      <strong>{document.documentTitle ?? document.originalFilename}</strong>
+                      {document.expiryDate ? <span className="doc-expiry-label">Expiry: {formatExpiryDate(document.expiryDate)}</span> : null}
+                    </div>
                     <small>{document.originalFilename}</small>
+                    {hasExpired(document.expiryDate) ? <small className="doc-expired-label">Expired</small> : null}
                   </div>
                 </div>
               </td>
@@ -91,7 +108,6 @@ export function EmployeeDocumentTable({
                   {formatCategory(document.documentCategory)}
                 </span>
               </td>
-              <td>{formatBytes(document.fileSizeBytes)}</td>
               <td>
                 <div className="doc-uploader-cell">
                   <strong>{document.uploaderFullName ?? document.uploaderUsername ?? "System"}</strong>

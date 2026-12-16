@@ -4519,10 +4519,6 @@ async function resolveLeaveApprovers(
 ): Promise<
   ResolveLeaveApprovalResult[]
 > {
-  if (!input.branchId) {
-    throw new Error("LEAVE_APPROVER_NOT_CONFIGURED");
-  }
-
   const findScopedAdmin = async (permissionCode: string, scopeColumn: "department_id" | "branch_id", scopeId: string) => {
     const rows = await connection.query(
       `SELECT u.user_id, u.employee_id
@@ -4583,17 +4579,27 @@ async function resolveLeaveApprovers(
   };
 
   // Admins' own leave bypasses their own approval stage. Branch Admin requests go to Company Admin only.
-  if (await requesterHasScopedRole("BRANCH_ADMIN", "branch_id", input.branchId)) {
+  if (input.branchId && await requesterHasScopedRole("BRANCH_ADMIN", "branch_id", input.branchId)) {
     const companyAdmin = await findCompanyAdmin();
     if (!companyAdmin) throw new Error("LEAVE_APPROVER_NOT_CONFIGURED");
     return [{ approvalLevel: 3, approverUserId: String(companyAdmin.user_id), approverEmployeeId: companyAdmin.employee_id === null ? null : String(companyAdmin.employee_id), source: "COMPANY_ADMIN", isFinalLevel: true }];
   }
 
-  if (!input.departmentId) {
+  const departmentAdmin = input.departmentId
+    ? await findScopedAdmin("DEPARTMENT_ADMIN", "department_id", input.departmentId)
+    : null;
+
+  // With no active Department Admin (or no department assignment), send the request directly to the Company Admin.
+  if (!departmentAdmin) {
+    const companyAdmin = await findCompanyAdmin();
+    if (!companyAdmin) throw new Error("LEAVE_APPROVER_NOT_CONFIGURED");
+    return [{ approvalLevel: 3, approverUserId: String(companyAdmin.user_id), approverEmployeeId: companyAdmin.employee_id === null ? null : String(companyAdmin.employee_id), source: "COMPANY_ADMIN", isFinalLevel: true }];
+  }
+
+  if (!input.departmentId || !input.branchId) {
     throw new Error("LEAVE_APPROVER_NOT_CONFIGURED");
   }
 
-  const departmentAdmin = await findScopedAdmin("DEPARTMENT_ADMIN", "department_id", input.departmentId);
   const branchAdmin = await findScopedAdmin("BRANCH_ADMIN", "branch_id", input.branchId);
 
   if (await requesterHasScopedRole("DEPARTMENT_ADMIN", "department_id", input.departmentId)) {
