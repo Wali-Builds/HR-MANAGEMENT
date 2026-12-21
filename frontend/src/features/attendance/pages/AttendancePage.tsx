@@ -62,7 +62,7 @@ function isInsidePunchWindow(now: Date, timeZone: string | null, start: string |
     : punchMinute >= startMinute || punchMinute <= endMinute;
 }
 
-export function AttendancePage() {
+export function AttendancePage({ selfServiceOnly = false }: { selfServiceOnly?: boolean } = {}) {
   const user = useAuthStore((state) => state.user);
   const { hasAnyPermission, hasPermission, isBranchAdmin } = usePermissions();
   const companyId = user?.companyId ?? undefined;
@@ -76,7 +76,7 @@ export function AttendancePage() {
   }, []);
   const isOverview = !showPreviousRecords;
   const canViewTeam = hasAnyPermission(["attendance.view", "attendance.manage", "attendance.finalize"]);
-  const personalView = !canViewTeam && Boolean(employeeId && hasPermission("employee.view_self"));
+  const personalView = Boolean(employeeId && hasPermission("employee.view_self") && (selfServiceOnly || !canViewTeam));
   const selfWorkModeQuery = useSelfAttendanceWorkMode(Boolean(personalView && employeeId));
   const companyIdentityQuery = useCurrentCompanyIdentity(companyId ?? null);
   const [search, setSearch] = useState("");

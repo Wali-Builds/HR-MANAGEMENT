@@ -1,0 +1,93 @@
+.employee-pwa-shell {
+  --pwa-ink: #172b2a;
+  --pwa-muted: #71817f;
+  --pwa-brand: #0d766e;
+  min-height: 100dvh;
+  padding-bottom: calc(82px + env(safe-area-inset-bottom));
+  color: var(--pwa-ink);
+  background: #f5f8f7;
+}
+
+.employee-pwa-header {
+  position: sticky;
+  z-index: 5;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: max(14px, env(safe-area-inset-top)) 20px 14px;
+  border-bottom: 1px solid #e7eeec;
+  background: rgb(255 255 255 / 94%);
+  backdrop-filter: blur(14px);
+}
+
+.employee-pwa-brand-mark {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border-radius: 14px;
+  color: white;
+  background: var(--pwa-brand);
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: .04em;
+}
+
+.employee-pwa-brand-copy { display: grid; gap: 2px; min-width: 0; }
+.employee-pwa-brand-copy span { color: var(--pwa-muted); font-size: 11px; font-weight: 650; letter-spacing: .07em; text-transform: uppercase; }
+.employee-pwa-brand-copy strong { overflow: hidden; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+.employee-pwa-logout { display: grid; width: 40px; height: 40px; flex: 0 0 auto; place-items: center; margin-left: auto; border: 1px solid #e4ece9; border-radius: 12px; color: #5e7470; background: #fff; cursor: pointer; }
+.employee-pwa-content { width: min(100%, 760px); min-height: calc(100dvh - 150px); margin: 0 auto; padding: 24px 18px 28px; }
+.employee-pwa-nav { position: fixed; z-index: 10; right: 0; bottom: 0; left: 0; display: grid; grid-template-columns: repeat(4, 1fr); padding: 9px 8px calc(9px + env(safe-area-inset-bottom)); border-top: 1px solid #e4ece9; background: rgb(255 255 255 / 96%); backdrop-filter: blur(16px); }
+.employee-pwa-nav-link { display: grid; justify-items: center; gap: 4px; padding: 5px 2px; color: #7a8987; font-size: 10px; font-weight: 650; text-decoration: none; }
+.employee-pwa-nav-link.is-active { color: var(--pwa-brand); }
+.employee-pwa-home { padding-top: 10px; }
+.employee-pwa-eyebrow { margin: 0 0 8px; color: var(--pwa-brand); font-size: 11px; font-weight: 750; letter-spacing: .1em; text-transform: uppercase; }
+.employee-pwa-home h1 { margin: 0; color: var(--pwa-ink); font-size: clamp(27px, 7vw, 36px); letter-spacing: -.04em; }
+.employee-pwa-intro { margin: 8px 0 26px; color: var(--pwa-muted); font-size: 15px; }
+.employee-pwa-home-cards { display: grid; gap: 14px; }
+.employee-pwa-home-card { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; align-items: center; gap: 14px; min-height: 96px; padding: 17px; border: 1px solid #e5ecea; border-radius: 18px; color: inherit; background: white; box-shadow: 0 5px 18px rgb(28 63 59 / 4%); text-decoration: none; }
+.employee-pwa-home-card--attendance { border-color: #cfe6e2; }
+.employee-pwa-card-icon { display: grid; width: 46px; height: 46px; place-items: center; border-radius: 15px; color: var(--pwa-brand); background: #eaf5f3; }
+.employee-pwa-home-card > span:nth-child(2) { display: grid; gap: 5px; }
+.employee-pwa-home-card strong { font-size: 15px; }
+.employee-pwa-home-card small { color: var(--pwa-muted); font-size: 12px; line-height: 1.45; }
+.employee-pwa-card-arrow { color: #93a19f; font-size: 26px; }
+
+/* Keep the existing self-service workflows readable inside the compact app shell. */
+.employee-pwa-shell .wf-org-page.wf-attendance-page { gap: 14px; padding: 0; }
+.employee-pwa-shell .wf-attendance-page .wf-org-hero { gap: 14px; padding: 17px; border-radius: 16px; }
+.employee-pwa-shell .wf-attendance-page .wf-org-hero__scope { display: none; }
+.employee-pwa-shell .wf-attendance-page .wf-org-hero__copy h1 { font-size: 21px; }
+.employee-pwa-shell .wf-attendance-page .wf-org-hero__copy p { font-size: 12px; line-height: 1.5; }
+.employee-pwa-shell .wf-attendance-page .wf-attendance-punch-card { gap: 15px; padding: 18px; border-radius: 17px; }
+.employee-pwa-shell .wf-attendance-page .wf-attendance-punch-card__copy h2 { font-size: 18px; }
+.employee-pwa-shell .wf-attendance-page .wf-attendance-punch-card__action .wf-org-button { min-height: 44px; padding-inline: 17px; font-size: 14px; }
+.employee-pwa-shell .wf-attendance-page .wf-attendance-resource { border-radius: 16px; }
+.employee-pwa-shell .wf-attendance-page .wf-org-resource-toolbar { padding: 14px; }
+.employee-pwa-shell .wf-attendance-page .wf-org-resource-toolbar__heading { align-items: flex-start; flex-direction: column; gap: 12px; }
+.employee-pwa-shell .wf-attendance-page .wf-attendance-record-actions { width: 100%; }
+.employee-pwa-shell .wf-attendance-page .wf-attendance-record-actions button { flex: 1; justify-content: center; min-height: 40px; }
+.employee-pwa-shell .wf-attendance-page .wf-org-resource-toolbar__tools > * { width: 100%; }
+.employee-pwa-shell .wf-attendance-page .wf-org-resource-toolbar__tools { gap: 9px; }
+.employee-pwa-shell .wf-attendance-page .wf-org-table-wrap { overflow-x: auto; }
+.employee-pwa-shell .wf-attendance-page .wf-attendance-table { min-width: 670px; }
+.employee-pwa-shell .leave-employee { gap: 14px; padding: 0; }
+.employee-pwa-shell .leave-employee .leave-setup__header { padding: 17px; border-radius: 16px; }
+.employee-pwa-shell .leave-employee .leave-setup__header h1 { font-size: 21px; }
+.employee-pwa-shell .leave-employee .leave-setup__header p { font-size: 12px; line-height: 1.5; }
+.employee-pwa-shell .leave-employee .leave-employee__request-section,
+.employee-pwa-shell .leave-employee .leave-employee__request-form-card { padding: 15px; border-radius: 15px; }
+.employee-pwa-shell .leave-employee .leave-employee__request-main { flex-direction: column; gap: 10px; }
+.employee-pwa-shell .leave-employee .leave-employee__status { align-self: flex-start; }
+.employee-pwa-shell .leave-employee .leave-employee__request-card-actions { justify-content: stretch; }
+.employee-pwa-shell .leave-employee .leave-employee__request-card-actions button { flex: 1; min-height: 40px; }
+.employee-pwa-shell .employee-self-profile { padding: 0; }
+
+@media (min-width: 760px) {
+  .employee-pwa-shell { padding-bottom: 24px; }
+  .employee-pwa-header { padding-right: max(24px, calc((100vw - 760px) / 2)); padding-left: max(24px, calc((100vw - 760px) / 2)); }
+  .employee-pwa-nav { position: sticky; bottom: auto; width: min(100% - 48px, 712px); margin: 0 auto 24px; border: 1px solid #e4ece9; border-radius: 16px; }
+  .employee-pwa-content { min-height: calc(100dvh - 220px); padding-right: 24px; padding-left: 24px; }
+}
