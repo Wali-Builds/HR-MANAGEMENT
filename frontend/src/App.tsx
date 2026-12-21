@@ -51,6 +51,8 @@ import { NotFoundPage } from "./features/shared/pages/NotFoundPage";
 import { AuthLayout } from "./layouts/AuthLayout";
 import { DashboardLayout } from "./layouts/DashboardLayout";
 import { useRefreshClickAnimation } from "./hooks/useRefreshClickAnimation";
+import { EmployeePwaLayout, EmployeePwaHomePage } from "./features/employee-pwa/EmployeePwaLayout";
+import { MyLeavePage } from "./features/leave/pages/MyLeavePage";
 
 
 export default function App() {
@@ -68,6 +70,12 @@ export default function App() {
 
       <Route element={<ProtectedRoute />}>
         <Route path="/change-password" element={<ChangePasswordPage />} />
+        <Route element={<EmployeePwaLayout />}>
+          <Route path="/my-work" element={<EmployeePwaHomePage />} />
+          <Route path="/my-work/attendance" element={<AttendancePage selfServiceOnly />} />
+          <Route path="/my-work/leave" element={<MyLeavePage />} />
+          <Route path="/my-work/profile" element={<MyEmployeeProfilePage />} />
+        </Route>
         <Route element={<DashboardLayout />}>
           <Route index element={<Navigate to="/dashboard" replace />} />
           <Route path="/dashboard" element={<DashboardPage />} />
